@@ -1,17 +1,23 @@
 import { env } from "cloudflare:workers";
 import worker from "../src/index";
 import type { Env } from "../src/env";
-import schema from "../schema.sql?raw";
+import { applyD1Migrations, type D1Migration } from "cloudflare:test";
 
 export const BASE = "https://simetric.test";
 
-export async function resetDb(): Promise<void> {
-  const stmts = schema
-    .split(";")
-    .map((s) => s.replace(/\s+/g, " ").trim())
-    .filter(Boolean);
-  await env.DB.batch(stmts.map((s) => env.DB.prepare(s)));
-  await env.DB.batch(["samples", "hourly", "machines"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+export const migrations = (env as unknown as { TEST_MIGRATIONS: D1Migration[] }).TEST_MIGRATIONS;
+
+/** An empty database with the migrations whose names start below `before` (default: all of them) applied. */
+export async function resetDb(before = "~"): Promise<void> {
+  await env.DB.batch(
+    ["samples", "hourly", "machines", "d1_migrations"].map((t) => env.DB.prepare(`DROP TABLE IF EXISTS ${t}`)),
+  );
+  await migrate(before);
+}
+
+/** Applies the migrations not yet applied whose names start below `before`. */
+export function migrate(before = "~"): Promise<void> {
+  return applyD1Migrations(env.DB, migrations.filter((m) => m.name < before));
 }
 
 export async function sha256Hex(s: string): Promise<string> {

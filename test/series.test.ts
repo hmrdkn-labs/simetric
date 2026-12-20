@@ -4,22 +4,60 @@ import { runHourly } from "../src/hourly";
 import type { Env } from "../src/env";
 import { addMachine, call, resetDb } from "./helpers";
 
-const NOW = Date.parse("2026-12-20T10:30:00Z");
-const get = (range: string) =>
-  call(new Request(`https://simetric.test/api/series?range=${range}`), { VIEW_PASSWORD: "p" } as Partial<Env>);
-const auth = { authorization: "Basic " + btoa("u:p") };
-const series = async (range: string) => {
-  const res = await call(new Request(`https://simetric.test/api/series?range=${range}`, { headers: auth }), { VIEW_PASSWORD: "p" });
-  expect(res.status).toBe(200);
-  return (await res.json()) as { step: number; machines: { name: string; revoked: boolean; last: { cpu_pct: number } | null; points: number[][] }[] };
-};
+// 25 s into the minute: E (the current minute, never counted) is 10:30:00.
+const NOW = Date.parse("2026-12-20T10:30:25Z");
+const NOW_S = NOW / 1000;
+const E = Math.floor(NOW_S / 60) * 60;
+const t = (hm: string) => Date.parse(`2026-12-20T${hm}:00Z`) / 1000;
 
-async function fill(machine: number, fromSec: number, toSec: number, everySec: number, cpu: number) {
-  const stmts = [];
-  for (let ts = fromSec; ts < toSec; ts += everySec)
-    stmts.push(env.DB.prepare("INSERT INTO samples VALUES (?, ?, ?, 4, 500, 1000, 2500, 10000)").bind(machine, ts, cpu));
-  for (let i = 0; i < stmts.length; i += 500) await env.DB.batch(stmts.slice(i, i + 500));
+interface Machine {
+  name: string;
+  state: string;
+  first: number | null;
+  last: { ts: number; cpu_pct: number } | null;
+  points: number[][];
+  segments: (number | null)[];
+  share: number | null;
+  stats: {
+    cpu: { avg: number; max: number };
+    mem: { avg: number; max: number; avg_bytes: number; max_bytes: number };
+    disk: { avg: number; max: number; avg_bytes: number; max_bytes: number };
+  } | null;
 }
+interface Series {
+  range: string;
+  now: number;
+  from: number;
+  to: number;
+  step: number;
+  averaged: boolean;
+  seg: number;
+  machines: Machine[];
+}
+
+const auth = { authorization: "Basic " + btoa("u:p") };
+const getRaw = (range: string, over: Partial<Env> = {}) =>
+  call(new Request(`https://simetric.test/api/series?range=${range}`, { headers: auth }), { VIEW_PASSWORD: "p", ...over });
+const series = async (range: string): Promise<Series> => {
+  const res = await getRaw(range);
+  expect(res.status).toBe(200);
+  return (await res.json()) as Series;
+};
+const byName = (s: Series, name: string) => s.machines.find((m) => m.name === name)!;
+
+/** One minute row every `every` seconds in [from, to), except inside `gaps` ([from, to) pairs). */
+async function fill(machine: number, from: number, to: number, opts: { cpu?: number; every?: number; gaps?: [number, number][]; cpuAt?: [number, number][] } = {}) {
+  const { cpu = 25, every = 60, gaps = [] } = opts;
+  const skip = gaps.map(([a, b]) => `AND NOT (ts >= ${a} AND ts < ${b})`).join(" ");
+  await env.DB.prepare(
+    `WITH RECURSIVE g(ts) AS (SELECT ?2 UNION ALL SELECT ts + ?4 FROM g WHERE ts + ?4 < ?3)
+     INSERT INTO samples SELECT ?1, ts, ?5, 4, 500, 1000, 2500, 10000 FROM g WHERE 1 ${skip}`,
+  )
+    .bind(machine, from, to, every, cpu)
+    .run();
+}
+const put = (machine: number, ts: number, cpu: number) =>
+  env.DB.prepare("INSERT INTO samples VALUES (?, ?, ?, 4, 500, 1000, 2500, 10000)").bind(machine, ts, cpu).run();
 
 beforeEach(async () => {
   await resetDb();
@@ -27,65 +65,231 @@ beforeEach(async () => {
 });
 afterEach(() => vi.useRealTimers());
 
-describe("/api/series", () => {
-  it("rejects an unknown range with 400", async () => {
-    const res = await call(new Request("https://simetric.test/api/series?range=2d", { headers: auth }), { VIEW_PASSWORD: "p" });
-    expect(res.status).toBe(400);
-    expect((await get("1h")).status).toBe(401);
+describe("/api/series: request", () => {
+  it("rejects an unknown range with 400 and needs the viewer's credentials", async () => {
+    expect((await getRaw("2d")).status).toBe(400);
+    const res = await call(new Request("https://simetric.test/api/series?range=1h"), { VIEW_PASSWORD: "p" });
+    expect(res.status).toBe(401);
   });
 
-  it("returns minute rows for 1h with percentages and the latest values, revoked machines included", async () => {
-    const a = await addMachine("a");
-    const b = await addMachine("b");
-    await env.DB.prepare("UPDATE machines SET revoked_at = 1 WHERE id = ?").bind(b.id).run();
-    const now = NOW / 1000;
-    await fill(a.id, now - 600, now, 60, 25);
-    await fill(b.id, now - 1200, now - 1100, 60, 5);
+  it("describes each range as the contract's table does", async () => {
+    const shape = async (r: string) => {
+      const s = await series(r);
+      return [s.from, s.to, s.step, s.averaged, s.seg];
+    };
+    expect(await shape("1h")).toEqual([E - 3600, E, 60, false, 60]);
+    expect(await shape("24h")).toEqual([E - 86400, E, 60, false, 1200]);
+    expect(await shape("7d")).toEqual([E - 604800, E, 600, true, 7200]);
+    expect(await shape("90d")).toEqual([Math.floor((E - 7776000) / 3600) * 3600, E, 7200, true, 86400]);
     const s = await series("1h");
-    expect(s.machines.map((m) => [m.name, m.revoked])).toEqual([["a", false], ["b", true]]);
-    expect(s.machines[0]!.points.length).toBe(10);
-    expect(s.machines[0]!.points[0]!.slice(1)).toEqual([25, 50, 25]);
-    expect(s.machines[0]!.last!.cpu_pct).toBe(25);
+    expect(s.now).toBe(NOW_S);
+  });
+});
+
+describe("/api/series: reporting share", () => {
+  /** The same history, written the way the Worker does it: minute rows, and the hourly run at 08:05. */
+  async function history() {
+    const a = await addMachine("steady"); // first 04:30, every minute, plus a sample in the current minute
+    await fill(a.id, t("04:30"), E);
+    await put(a.id, E, 25);
+    const b = await addMachine("added"); // added mid-range: first 08:15; four minutes missing
+    await fill(b.id, t("08:15"), E, { gaps: [[t("09:00"), t("09:04")]] });
+    const c = await addMachine("gap"); // an hour without samples
+    await fill(c.id, t("04:30"), E, { gaps: [[t("07:00"), t("08:00")]] });
+    const d = await addMachine("revoked"); // revoked at 09:00, twenty minutes missing before
+    await fill(d.id, t("05:00"), t("09:00"), { gaps: [[t("06:00"), t("06:20")]] });
+    await env.DB.prepare("UPDATE machines SET revoked_at = ? WHERE id = ?").bind(t("09:00"), d.id).run();
+    await addMachine("never"); // no sample at all
+    await runHourly(env as unknown as Env, Date.parse("2026-12-20T08:05:00Z"));
+  }
+  const expected: Record<string, number | null> = {
+    steady: 100, // 360 of 360: the sample of the current minute is not counted
+    added: 97.0, // 131 of the 135 minutes since 08:15
+    gap: 83.3, // 300 of 360
+    revoked: 91.7, // 220 of the 240 minutes until it was revoked
+    never: null,
+  };
+
+  it("is the same from minute rows (24h, 1h-style) and from hourly n plus minute rows (90d)", async () => {
+    await history();
+    for (const range of ["24h", "7d", "90d", "all"]) {
+      const s = await series(range);
+      expect(Object.fromEntries(s.machines.map((m) => [m.name, m.share])), range).toEqual(expected);
+    }
   });
 
-  it("leaves out a machine with no data in the range", async () => {
+  it("counts from the first sample, not from the hour it falls in", async () => {
+    await history();
+    const s = await series("90d");
+    expect(byName(s, "steady").first).toBe(t("04:30"));
+    expect(byName(s, "added").first).toBe(t("08:15"));
+  });
+
+  it("uses the range start when the machine is older than the range", async () => {
+    const a = await addMachine("old");
+    await fill(a.id, E - 3 * 3600, E, { gaps: [[E - 1800, E - 1200]] }); // ten minutes missing in the last hour
+    const s = await series("1h");
+    expect(byName(s, "old").share).toBe(83.3); // 50 of 60
+  });
+});
+
+describe("/api/series: machines, state, points, stats", () => {
+  it("lists every machine, with an empty range for the ones that have no point in it", async () => {
     const a = await addMachine("a");
-    await addMachine("empty");
-    await fill(a.id, NOW / 1000 - 300, NOW / 1000, 60, 1);
-    expect((await series("1h")).machines.map((m) => m.name)).toEqual(["a"]);
+    const old = await addMachine("old");
+    await addMachine("never");
+    await fill(a.id, E - 300, E);
+    await fill(old.id, E - 3 * 86400, E - 2 * 86400);
+    const s = await series("1h");
+    expect(s.machines.map((m) => m.name)).toEqual(["a", "never", "old"]);
+    expect(byName(s, "a").points.length).toBe(5);
+    for (const name of ["never", "old"]) {
+      const m = byName(s, name);
+      expect([m.points, m.stats, m.state], name).toEqual([[], null, "silent"]);
+    }
+    expect(byName(s, "never")).toMatchObject({ first: null, last: null, share: null });
+    expect(byName(s, "never").segments).toEqual(new Array(60).fill(null));
+    // existed for the whole hour, sent nothing in it
+    expect(byName(s, "old")).toMatchObject({ first: E - 3 * 86400, last: { ts: E - 2 * 86400 - 60 }, share: 0 });
+    expect(byName(s, "old").segments).toEqual(new Array(60).fill(0));
+  });
+
+  it("names the four states, with the edges at 180 s and 900 s", async () => {
+    const ages: Record<string, number> = { fresh: 179, edge180: 180, edge900: 900, past900: 901 };
+    for (const [name, age] of Object.entries(ages)) await put((await addMachine(name)).id, NOW_S - age, 1);
+    const r = await addMachine("revoked");
+    await put(r.id, NOW_S - 10, 1);
+    await env.DB.prepare("UPDATE machines SET revoked_at = ? WHERE id = ?").bind(NOW_S - 5, r.id).run();
+    await addMachine("never");
+    const s = await series("1h");
+    expect(Object.fromEntries(s.machines.map((m) => [m.name, m.state]))).toEqual({
+      fresh: "reporting",
+      edge180: "late",
+      edge900: "late",
+      past900: "silent",
+      revoked: "revoked",
+      never: "silent",
+    });
+  });
+
+  it("gives plain points on 1h and 24h, and the newest minute row as `last`", async () => {
+    const a = await addMachine("a");
+    await fill(a.id, E - 600, E, { cpu: 25 });
+    await put(a.id, E, 77); // the current minute: `last`, but no point and no count
+    for (const range of ["1h", "24h"]) {
+      const m = byName(await series(range), "a");
+      expect(m.points.length, range).toBe(10);
+      expect(m.points[0], range).toEqual([E - 600, 25, 50, 25]);
+      expect(m.last).toMatchObject({ ts: E, cpu_pct: 77 });
+    }
+  });
+
+  it("gives minimum and maximum on averaged ranges, and the true peak as stats.max", async () => {
+    const a = await addMachine("spike");
+    const spike = t("09:45");
+    await fill(a.id, t("09:00"), E, { cpu: 10, gaps: [[spike, spike + 60]] });
+    await put(a.id, spike, 90);
+    await runHourly(env as unknown as Env, NOW); // hour 09:00 is finished: stored as an hourly row with its maximum
+    const bucket = (s: Series, at: number) => byName(s, "spike").points.find((p) => p[0] === at)!;
+    // 7d: ten-minute buckets from minute rows. 09:40 holds nine minutes at 10 and one at 90.
+    const s7 = await series("7d");
+    expect(bucket(s7, t("09:40"))).toEqual([t("09:40"), 18, 50, 25, 10, 90, 50, 50, 25, 25]);
+    expect(byName(s7, "spike").stats).toEqual({
+      cpu: { avg: 10.89, max: 90 }, // 89 minutes at 10 and one at 90, averaged over 90 minutes
+      mem: { avg: 50, max: 50, avg_bytes: 500, max_bytes: 500 },
+      disk: { avg: 25, max: 25, avg_bytes: 2500, max_bytes: 2500 },
+    });
+    // 90d: two-hour buckets from hourly rows (09:00) and minute rows (10:00 to 10:29)
+    const s90 = await series("90d");
+    const m = byName(s90, "spike");
+    expect(m.points.map((p) => [p[0], p.length])).toEqual([[t("08:00"), 10], [t("10:00"), 10]]);
+    expect(m.points[0]!.slice(4, 6)).toEqual([10, 90]);
+    expect(m.stats!.cpu).toEqual({ avg: 10.89, max: 90 });
+    expect(m.stats!.mem).toEqual({ avg: 50, max: 50, avg_bytes: 500, max_bytes: 500 });
+  });
+
+  it("returns reporting segments: null before the machine existed, a partial one and an empty one", async () => {
+    const a = await addMachine("x");
+    // first 05:00; 05:30 to 05:45 missing; 06:30 to 08:30 (one whole segment) missing
+    await fill(a.id, t("05:00"), E, { gaps: [[t("05:30"), t("05:45")], [t("06:30"), t("08:30")]] });
+    const m = byName(await series("7d"), "x");
+    expect(m.segments.length).toBe(84);
+    expect(m.segments.slice(0, 81)).toEqual(new Array(81).fill(null)); // before 04:30: nothing; 04:30 to 06:30 is segment 81
+    expect(m.segments.slice(81)).toEqual([0.833, 0, 1]);
+    expect(m.share).toBe(59.1); // 195 of 330 minutes since 05:00
+    // 90d: ceil((E - from) / 86400) day-long segments (from is floored to the hour, so one more than 90);
+    // the machine is in the last two: [05:00, 10:00) and the half hour after it
+    const s90 = (await series("90d")).machines[0]!;
+    expect(s90.segments.length).toBe(91);
+    expect(s90.segments.slice(0, 89).every((x) => x === null)).toBe(true);
+    expect(s90.segments.slice(89)).toEqual([0.55, 1]);
+  });
+});
+
+describe("/api/series: cost", () => {
+  /** Rows read by every statement of one request, from D1's own meta. */
+  async function rowsRead(range: string): Promise<number> {
+    let total = 0;
+    const wrap = (stmt: D1PreparedStatement): D1PreparedStatement =>
+      new Proxy(stmt, {
+        get(target, prop) {
+          if (prop === "bind") return (...a: unknown[]) => wrap(target.bind(...a));
+          const v = Reflect.get(target, prop, target);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+    const db = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop === "prepare") return (q: string) => wrap(target.prepare(q));
+        if (prop === "batch")
+          return async (stmts: D1PreparedStatement[]) => {
+            const out = await target.batch(stmts);
+            for (const r of out) total += r.meta.rows_read ?? 0;
+            return out;
+          };
+        const v = Reflect.get(target, prop, target);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+    const res = await getRaw(range, { DB: db as D1Database });
+    expect(res.status).toBe(200);
+    return total;
+  }
+
+  async function fiveMachines(days: number) {
+    const hours = days * 24;
+    const thisHour = Math.floor(E / 3600) * 3600;
+    for (let i = 0; i < 5; i++) {
+      const m = await addMachine(`m${i}`);
+      await fill(m.id, E - 7 * 86400, E);
+      await env.DB.prepare(
+        `WITH RECURSIVE g(ts) AS (SELECT ?2 UNION ALL SELECT ts + 3600 FROM g WHERE ts + 3600 < ?3)
+         INSERT INTO hourly (machine_id, ts, cpu_pct, cpu_cores, mem_used, mem_total, disk_used, disk_total, n, cpu_min, cpu_max, mem_min, mem_max, disk_min, disk_max)
+         SELECT ?1, ts, 20, 4, 500, 1000, 2500, 10000, 60, 1, 2, 3, 4, 5, 6 FROM g`,
+      )
+        .bind(m.id, thisHour - hours * 3600, thisHour - 3 * 3600)
+        .run();
+    }
+  }
+
+  it("reads about as many rows as the range holds: 7d and 90d with five machines", async () => {
+    await fiveMachines(100);
+    const r7 = await rowsRead("7d");
+    const r90 = await rowsRead("90d");
+    console.log(`rows read, five machines: 7d ${r7}, 90d ${r90}`);
+    // 7d: every minute row of the week (5 x 10,080 = 50,400), counted twice by D1 because the ten-minute
+    // grouping sorts them. 90d: 2,160 hourly rows per machine and the minute rows after the last
+    // hourly row (3 hours here, also counted twice), never an older minute row.
+    expect(r7).toBeLessThan(2 * 5 * 10080 + 200);
+    expect(r90).toBeLessThan(5 * 2160 + 2 * 5 * 3 * 60 + 500);
   });
 
   it("keeps every range near 1,500 points or fewer per machine", async () => {
-    const a = await addMachine("a");
-    const now = NOW / 1000;
-    await fill(a.id, now - 7 * 86400, now, 60, 10);
-    // 100 days of hourly rows
-    const hrs = [];
-    for (let h = 1; h <= 100 * 24; h++) hrs.push(env.DB.prepare("INSERT OR IGNORE INTO hourly VALUES (?, ?, 20, 4, 500, 1000, 2500, 10000)").bind(a.id, Math.floor(now / 3600) * 3600 - h * 3600));
-    for (let i = 0; i < hrs.length; i += 500) await env.DB.batch(hrs.slice(i, i + 500));
-    for (const [range, max] of [["1h", 61], ["24h", 1441], ["7d", 1500], ["90d", 1500], ["all", 1500]] as const) {
+    await fiveMachines(100);
+    for (const [range, max] of [["1h", 60], ["24h", 1440], ["7d", 1008], ["90d", 1100], ["all", 1500]] as const) {
       const n = (await series(range)).machines[0]!.points.length;
       expect(n, range).toBeLessThanOrEqual(max);
       expect(n, range).toBeGreaterThan(50);
     }
-  });
-
-  it("fills the unfinished hour of the long ranges from minute rows", async () => {
-    const a = await addMachine("a");
-    const now = NOW / 1000;
-    const hour = Math.floor(now / 3600) * 3600;
-    await fill(a.id, hour - 3 * 3600, now, 60, 40);
-    await runHourly(env as unknown as Env, NOW);
-    for (const range of ["90d", "all"]) {
-      const pts = (await series(range)).machines[0]!.points;
-      expect(pts.at(-1)![0] + (await series(range)).step, range).toBeGreaterThan(hour);
-      expect(pts.at(-1)![1]).toBe(40);
-    }
-  });
-
-  it("serves the page", async () => {
-    const res = await call(new Request("https://simetric.test/", { headers: auth }), { VIEW_PASSWORD: "p" });
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("text/html");
   });
 });

@@ -44,7 +44,7 @@ echo "bin/simetric config choice: ok"
 # --- migrate against a real local database, with a config of its own pointing at the migrations
 MIG=$STATE/migrations
 mkdir -p "$MIG"
-if [ -d migrations ]; then cp migrations/*.sql "$MIG"/; else cp schema.sql "$MIG/0001_init.sql"; fi
+cp migrations/*.sql "$MIG"/
 cat >"$STATE/config.jsonc" <<ENDC
 {
   "name": "simetric-test",
