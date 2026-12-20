@@ -1,7 +1,7 @@
 # Spec: simetric
 
-Status: written by the main agent from `docs/BRIEF.md` on 2026-12-20, mode `auto`. Dika has not
-read it; he accepts at the end. One slice: there is nothing smaller worth accepting alone.
+Status: written by the main agent from Dika's brief on 2026-12-20, mode `auto`. The brief and the
+build reports are kept out of this repository. Slice 1 was accepted on 2026-12-20.
 
 ## 1. What exists when this is done
 
@@ -114,7 +114,7 @@ folder, the architecture check, formatter and lint parts, property tests, the `d
 
 ## 8. Accept
 
-The five checks in `docs/BRIEF.md`, answered on one evidence page from `bin/simetric report` and
+The five checks in the brief, answered on one evidence page from `bin/simetric report` and
 recorded commands. Order of the live steps: deploy, install five senders, revoke and re-issue one
 token (check 3), deploy and delete the throwaway copy (check 4), then one untouched hour
 (checks 1, 2 and 5).
@@ -183,7 +183,8 @@ arrived. So the page says **reporting**, not uptime.
   made-up data generated in the browser, clearly marked as a demo), what it costs, how it
   compares in one honest table (it does less than Beszel, Netdata or Grafana; it needs no
   server), and the deploy steps. Published by GitHub Pages from a workflow, at
-  `hmrdkn-labs.github.io/simetric`.
+  `getsimetric.hamardikan.com` (first `hmrdkn-labs.github.io/simetric`; moved to his own domain
+  on 2026-12-20).
 - **`./check` runs on every push** in GitHub Actions. A tag `v1.0.0` and a GitHub release with
   short notes. Repo description, topics and homepage set.
 - **Not done, Dika's:** announcing it anywhere (Hacker News, X, Reddit), a custom domain for the
@@ -195,8 +196,8 @@ arrived. So the page says **reporting**, not uptime.
 |---|---|
 | The word for uptime | "Reporting", because a sleeping laptop and a dead server look the same to it. A per-machine "sleeps sometimes" flag would fix that; not built. |
 | Meter colours | Amber from 80%, red from 90%, for all three metrics. |
-| Landing page address | `hmrdkn-labs.github.io/simetric`. |
-| Internal papers in the public repo | `docs/BRIEF.md` and `docs/briefs/` stay, as the record of how it was built. They name his machines, a tailnet address and his email (which is on every commit anyway). |
+| Landing page address | `getsimetric.hamardikan.com`, a DNS record pointing at GitHub Pages. |
+| Internal papers in the public repo | Removed on 2026-12-20, from the history too: the brief and the build reports. |
 
 ### 9.5 Rules added
 

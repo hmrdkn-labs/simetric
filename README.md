@@ -7,7 +7,7 @@ CPU, memory and disk for a handful of machines, as one page, on one Cloudflare W
   <img alt="The overview page: one row per machine, with CPU, memory and disk charts and how much of the time each machine reported." src="docs/screenshots/overview-light-1440.png">
 </picture>
 
-**[Live demo](https://hmrdkn-labs.github.io/simetric/demo/)**: the real page, on made-up data.
+**[Live demo](https://getsimetric.hamardikan.com/demo/)**: the real page, on made-up data.
 
 ## What it costs
 
@@ -339,8 +339,7 @@ Local runs use a local database, not the remote one. Create its tables with
 file (it is git-ignored) to open the page. `SIMETRIC_LOCAL=1 bin/simetric machine list` then
 reads the local database. `SIMETRIC_CONFIG=<file>` picks another wrangler config.
 
-`SPEC.md` says what is built and which command checks each rule. `docs/BRIEF.md` has the
-decisions behind it.
+`SPEC.md` says what is built and which command checks each rule.
 
 ## Licence
 

@@ -9,3 +9,4 @@ token
 *.token
 wrangler.instance.jsonc
 site/screenshots/
+.private/
