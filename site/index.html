@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>simetric: CPU, memory and disk for a few machines, as one page</title>
+<meta name="description" content="CPU, memory and disk for a handful of machines, as one page, on one Cloudflare Worker and one D1 database, with nothing to keep running.">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="wrap">
+  <p class="brand">simetric</p>
+  <nav aria-label="On this page">
+    <a href="#demo">Demo</a>
+    <a href="#cost">Cost</a>
+    <a href="#compare">Compare</a>
+    <a href="#deploy">Deploy</a>
+  </nav>
+</header>
+
+<main id="main" class="wrap">
+
+<section class="hero" aria-labelledby="what">
+  <h1 id="what">CPU, memory and disk for a handful of machines, as one page, with nothing to keep running.</h1>
+  <p class="lede">It is not a logging, tracing or alerting tool.</p>
+  <p class="actions">
+    <a class="button primary" href="demo/">Open the live demo</a>
+    <a class="button" href="#deploy">Deploy your own</a>
+  </p>
+</section>
+
+<section aria-labelledby="shots">
+  <h2 id="shots">The page</h2>
+  <div class="shots">
+    <figure>
+      <picture>
+        <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="screenshots/overview-dark-390.png" width="780" height="2616">
+        <source media="(max-width: 700px)" srcset="screenshots/overview-light-390.png" width="780" height="2616">
+        <source media="(prefers-color-scheme: dark)" srcset="screenshots/overview-dark-1440.png">
+        <img src="screenshots/overview-light-1440.png" width="1440" height="900" alt="The overview page. One sentence at the top says 2 machines are not reporting. Below it is one row per machine: its name and state, CPU, memory and disk as meters with a small chart each, and a bar of how much of the time it reported.">
+      </picture>
+      <figcaption>Overview: one row per machine, all on the same time axis.</figcaption>
+    </figure>
+    <figure>
+      <picture>
+        <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="screenshots/machine-dark-390.png" width="780" height="2406">
+        <source media="(max-width: 700px)" srcset="screenshots/machine-light-390.png" width="780" height="2406">
+        <source media="(prefers-color-scheme: dark)" srcset="screenshots/machine-dark-1440.png">
+        <img src="screenshots/machine-light-1440.png" width="1440" height="998" alt="The page for one machine, web-1. A bar shows how much of the last 7 days it reported, 95.5%. Under it are three charts on one time axis, CPU, memory and disk, each with its average and its peak.">
+      </picture>
+      <figcaption>One machine: three charts on one time axis, with the average and the peak of each.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="demo" aria-labelledby="demo-h">
+  <h2 id="demo-h">Live demo</h2>
+  <p class="caption">This is a demo on made-up data, generated in your browser. No real machine is behind it. <a href="demo/">Open it full size.</a></p>
+  <iframe class="demo-frame" src="demo/" loading="lazy" title="simetric demo page, running on made-up data generated in your browser"></iframe>
+  <p class="demo-narrow">The demo needs more room than a phone gives an embedded frame, so the screenshots above show it. <a class="button primary" href="demo/">Open the demo full size</a></p>
+</section>
+
+<section aria-labelledby="questions">
+  <h2 id="questions">Three questions, in the order a person asks them</h2>
+  <ol class="questions">
+    <li><strong>Is everything all right now?</strong> One sentence at the top, such as "All 5 machines reporting" or "laptop has not reported for 14 min". A word goes with every dot, so colour is never the only signal.</li>
+    <li><strong>Which machine, and since when?</strong> One row per machine, all on the same time axis: its state, the three current values as meters, a small chart for each, and a reporting bar. Machines that are not reporting come first.</li>
+    <li><strong>What happened on it?</strong> Choose a row to see three large charts on one time axis with a shared cursor, the average and the peak for the range, and a faint band from the minimum to the maximum so a spike is not averaged away.</li>
+  </ol>
+</section>
+
+<section aria-labelledby="reporting">
+  <h2 id="reporting">Reporting, not uptime</h2>
+  <p>simetric only knows whether a sample arrived. It cannot tell a machine that is off from one that is asleep, or from one with no network. So the page says <em>reporting</em>, not uptime.</p>
+  <p>A minute counts as reported when it has a sample. The bar beside each machine shows the share of minutes reported, in about 60 to 90 segments across the range. The states are reporting (last sample under 3 minutes old), late (3 to 15 minutes), silent (over 15) and revoked.</p>
+</section>
+
+<section id="cost" aria-labelledby="cost-h">
+  <h2 id="cost-h">What it costs</h2>
+  <p>Nothing, for five machines, on Cloudflare's free plan. Five machines sending one sample a minute use about 7% of the free daily request allowance and about 15% of the free daily rows-written allowance. The free plan holds about 34 machines.</p>
+  <p>Allowances change. The arithmetic, and the links to Cloudflare's pricing pages, are in <a href="https://github.com/hmrdkn-labs/simetric#size-and-price">Size and price</a> in the README.</p>
+</section>
+
+<section id="compare" aria-labelledby="compare-h">
+  <h2 id="compare-h">How it compares</h2>
+  <p>simetric does less than Beszel, Netdata, or Grafana with Prometheus. It shows three numbers per machine and has no alerts, logs or traces. In return it needs no server of your own. Choose it when three numbers and a reporting bar are enough.</p>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Comparison table, scrolls sideways on narrow screens">
+    <table>
+      <caption class="sr">simetric compared with Beszel, Netdata and Grafana with Prometheus</caption>
+      <thead>
+        <tr><th scope="col"></th><th scope="col">simetric</th><th scope="col">Beszel</th><th scope="col">Netdata</th><th scope="col">Grafana with Prometheus</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">What must keep running</th>
+          <td>A script on each machine, started every minute by cron or a launch agent. The server side is a Cloudflare Worker, which runs when a request arrives.</td>
+          <td>A hub (a web application) and an agent on each system.</td>
+          <td>The Netdata Agent on each node. Parents and Netdata Cloud are separate components.</td>
+          <td>A Prometheus server, an exporter on each machine (for example Node Exporter), and Grafana. Alertmanager if you send alerts.</td>
+        </tr>
+        <tr>
+          <th scope="row">Where the data lives</th>
+          <td>One Cloudflare D1 database.</td>
+          <td>The hub's data directory, <code>beszel_data</code>.</td>
+          <td>On the node where it is collected, unless you stream it to a Parent.</td>
+          <td>Prometheus's local disk by default. Grafana stores no metrics itself.</td>
+        </tr>
+        <tr>
+          <th scope="row">Metrics covered</th>
+          <td>CPU, memory and disk, one sample a minute.</td>
+          <td>CPU, memory, disk, disk I/O, network, load, temperature, GPU, battery, containers, S.M.A.R.T., ZFS and more.</td>
+          <td>Over 2,000 integrations, collected every second.</td>
+          <td>Any numeric time series that something exposes to Prometheus.</td>
+        </tr>
+        <tr>
+          <th scope="row">Alerts</th>
+          <td>None.</td>
+          <td>Yes, configurable for most metrics, with many notification services.</td>
+          <td>Yes. The README lists over 1,100 stock alerts.</td>
+          <td>Yes, in Prometheus alerting rules with Alertmanager, and in Grafana Alerting.</td>
+        </tr>
+        <tr>
+          <th scope="row">Logs</th>
+          <td>None.</td>
+          <td>Not in its feature list.</td>
+          <td>Yes: systemd-journal and other system logs, and log management.</td>
+          <td>Prometheus stores numeric series only. Grafana can show logs from a source such as Loki.</td>
+        </tr>
+        <tr>
+          <th scope="row">A per-process or per-container view</th>
+          <td>None.</td>
+          <td>Per container, for Docker and Podman. Per process: not checked.</td>
+          <td>Yes, for processes and for containers.</td>
+          <td>Containers, through cAdvisor (Prometheus has a guide for it). Per process: not checked.</td>
+        </tr>
+        <tr>
+          <th scope="row">Set-up effort</th>
+          <td>A Cloudflare account, then nine steps in the README. Step 8 runs on each machine.</td>
+          <td>Run the hub, then add each system in the hub and run an agent on it, with Docker or a binary.</td>
+          <td>Install the agent on each node. Its page is at port 19999 on the node.</td>
+          <td>Install and configure three or four programs. Not measured here.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="sources"><strong>Sources</strong>, all read on 2026-12-20:
+    simetric, the <a href="https://github.com/hmrdkn-labs/simetric#how-it-works">README</a>.
+    Beszel, <a href="https://beszel.dev/guide/what-is-beszel">What is Beszel?</a> (architecture, features, metrics, containers, alerts) and <a href="https://beszel.dev/guide/hub-installation">Hub Installation</a> (data directory, Docker or binary).
+    Netdata, the <a href="https://github.com/netdata/netdata#readme">README</a> (agent, local storage, 2,000+ integrations, 1,100+ stock alerts, logs, processes, containers, port 19999) and <a href="https://learn.netdata.cloud/docs/welcome-to-netdata/netdata-design">Netdata Design</a> (data stays where it is collected, Cloud is not in the data path).
+    Prometheus, the <a href="https://prometheus.io/docs/introduction/overview/">overview</a> (server, exporters, Alertmanager, numeric time series), <a href="https://prometheus.io/docs/prometheus/latest/storage/">Storage</a> (local disk), the <a href="https://prometheus.io/docs/guides/node-exporter/">Node Exporter guide</a> and the <a href="https://prometheus.io/docs/guides/cadvisor/">cAdvisor guide</a>.
+    Grafana, <a href="https://grafana.com/docs/grafana/latest/introduction/">About Grafana</a> (queries data sources, including logs) and <a href="https://grafana.com/docs/grafana/latest/alerting/">Grafana Alerting</a>.
+    A cell that says "not checked" or "not measured" is one these pages did not settle.</p>
+</section>
+
+<section id="deploy" aria-labelledby="deploy-h">
+  <h2 id="deploy-h">Deploy your own</h2>
+  <p>You need a Cloudflare account, Node.js with <code>npm</code>, <code>git</code>, and the machines you want to watch. Run every command from the repository root. The <a href="https://github.com/hmrdkn-labs/simetric#deploy-your-own">README</a> has the detail, including Cloudflare Access.</p>
+  <ol class="steps">
+    <li><p><strong>Clone, install, log in.</strong></p>
+<pre><code>git clone https://github.com/hmrdkn-labs/simetric
+cd simetric
+npm ci
+node_modules/.bin/wrangler login</code></pre></li>
+    <li><p><strong>Create the database.</strong> It prints a <code>database_id</code>. Copy it.</p>
+<pre><code>node_modules/.bin/wrangler d1 create simetric</code></pre></li>
+    <li><p><strong>Make your own config.</strong> <code>wrangler.jsonc</code> holds placeholders only. Your values go in a copy that git ignores. In it, set <code>database_id</code>, then pick an address: a hostname in a zone on your account, or a <code>workers.dev</code> address.</p>
+<pre><code>cp wrangler.jsonc wrangler.instance.jsonc</code></pre></li>
+    <li><p><strong>Create the tables.</strong> Run it again after an update.</p>
+<pre><code>bin/simetric migrate</code></pre></li>
+    <li><p><strong>Say who may read the page.</strong> The page answers 503 until you choose: a password (<code>wrangler secret put VIEW_PASSWORD</code>, after step 6) or Cloudflare Access. The README has both.</p></li>
+    <li><p><strong>Deploy.</strong> It prints the address.</p>
+<pre><code>node_modules/.bin/wrangler deploy -c wrangler.instance.jsonc</code></pre></li>
+    <li><p><strong>Add a machine.</strong> It prints a token, once.</p>
+<pre><code>bin/simetric machine add laptop</code></pre></li>
+    <li><p><strong>Install the sender on that machine,</strong> as the plain user, with no <code>sudo</code>. It asks for the token; paste it. Typing is hidden.</p>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/hmrdkn-labs/simetric/main/sender/install | sh -s -- --url https://metrics.example.com --name laptop</code></pre></li>
+    <li><p><strong>Check.</strong> Wait two or three minutes, then open your address and look for a row per machine.</p>
+<pre><code>bin/simetric report</code></pre></li>
+  </ol>
+</section>
+
+</main>
+
+<footer class="wrap">
+  <p>MIT licence. <a href="https://github.com/hmrdkn-labs/simetric">Repository on GitHub</a>.</p>
+</footer>
+</body>
+</html>
