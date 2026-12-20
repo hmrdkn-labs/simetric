@@ -1,0 +1,136 @@
+#!/bin/sh
+# ./check [part...]   parts: types test sender secrets docs   (no argument: all, in that order)
+set -u
+cd "$(dirname "$0")" || exit 1
+
+PARTS="types test sender secrets docs"
+
+ensure_deps() {
+  [ -d node_modules ] || npm ci || return 1
+}
+
+part_types() {
+  ensure_deps && node_modules/.bin/tsc --noEmit
+}
+
+part_test() {
+  ensure_deps || return 1
+  rc=0
+  node_modules/.bin/vitest run || rc=1
+  sh test/bin-simetric.sh || rc=1
+  return $rc
+}
+
+part_sender() {
+  rc=0
+  for f in bin/simetric check test/bin-simetric.sh; do
+    sh -n "$f" || rc=1
+    if command -v shellcheck >/dev/null 2>&1; then shellcheck -s sh "$f" || rc=1; fi
+  done
+  if [ -f sender/test ]; then
+    sh sender/test || rc=1
+  else
+    echo "sender/test is missing: the sender's own tests cannot run" >&2
+    rc=1
+  fi
+  return $rc
+}
+
+part_secrets() {
+  rc=0
+  # token of the real shape, Cloudflare API token shapes, private key headers
+  pat='smt_[0-9a-f]{40}|cf(ut|at)_[A-Za-z0-9]{30,}|CLOUDFLARE_API_TOKEN[[:space:]]*[=:][[:space:]]*["'"'"']?[A-Za-z0-9_-]{35,}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+
+  files=$(git ls-files -co --exclude-standard) || return 1
+  hits=$(printf '%s\n' "$files" | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done | xargs grep -InE -- "$pat" 2>/dev/null)
+  if [ -n "$hits" ]; then
+    echo "secret-shaped text in files:" >&2
+    printf '%s\n' "$hits" | cut -c1-120 >&2
+    rc=1
+  fi
+
+  bad=$(printf '%s\n' "$files" | grep -E '(^|/)(\.dev\.vars[^/]*|\.env[^/]*|tokens?|[^/]*\.token|[^/]*\.pem|[^/]*\.key|id_(rsa|ed25519|ecdsa)[^/]*)$')
+  if [ -n "$bad" ]; then
+    echo "files that must not be in git:" >&2
+    printf '%s\n' "$bad" >&2
+    rc=1
+  fi
+
+  if git rev-parse --verify -q HEAD >/dev/null; then
+    hist=$(git log -p --all 2>/dev/null | grep -E -- "$pat" | cut -c1-120 | head -n 5)
+    if [ -n "$hist" ]; then
+      echo "secret-shaped text in git history:" >&2
+      printf '%s\n' "$hist" >&2
+      rc=1
+    fi
+    histfiles=$(git log --all --name-only --pretty=format: | sort -u | grep -E '(^|/)(\.dev\.vars[^/]*|\.env[^/]*|tokens?|[^/]*\.token|[^/]*\.pem|[^/]*\.key|id_(rsa|ed25519|ecdsa)[^/]*)$')
+    if [ -n "$histfiles" ]; then
+      echo "secret files in git history:" >&2
+      printf '%s\n' "$histfiles" >&2
+      rc=1
+    fi
+  fi
+  return $rc
+}
+
+part_docs() {
+  # Every command in the Command column of SPEC.md section 7 must be a part ./check knows
+  # (or an executable file, or "none").
+  rows=$(awk '
+    /^## 7\./ { on = 1; next }
+    /^## /    { on = 0 }
+    on && /^\|/ { print }
+  ' SPEC.md | sed '1,2d')
+  if [ -z "$rows" ]; then
+    echo "SPEC.md: no rule table found under '## 7.'" >&2
+    return 1
+  fi
+  rc=0
+  oldifs=$IFS
+  IFS='
+'
+  for row in $rows; do
+    cmd=$(printf '%s\n' "$row" | awk -F'|' '{ c = $(NF - 1); gsub(/^[ \t`]+|[ \t`]+$/, "", c); print c }')
+    case "$cmd" in
+      none) continue ;;
+      "./check "*)
+        for p in ${cmd#./check }; do
+          case " $PARTS " in
+            *" $p "*) ;;
+            *) echo "SPEC.md names './check $p' but ./check has no part '$p'" >&2; rc=1 ;;
+          esac
+        done
+        ;;
+      *)
+        first=${cmd%% *}
+        if [ ! -x "$first" ] && ! command -v "$first" >/dev/null 2>&1; then
+          echo "SPEC.md names '$cmd' but '$first' does not exist" >&2
+          rc=1
+        fi
+        ;;
+    esac
+  done
+  IFS=$oldifs
+  return $rc
+}
+
+# shellcheck disable=SC2086
+[ $# -gt 0 ] || set -- $PARTS
+for p in "$@"; do
+  case " $PARTS " in
+    *" $p "*) ;;
+    *) echo "unknown part '$p' (parts: $PARTS)" >&2; exit 2 ;;
+  esac
+done
+
+failed=""
+for p in "$@"; do
+  echo "== $p"
+  if "part_$p"; then
+    echo "PASS $p"
+  else
+    echo "FAIL $p"
+    failed="$failed $p"
+  fi
+done
+[ -z "$failed" ] || { echo "failed:$failed" >&2; exit 1; }

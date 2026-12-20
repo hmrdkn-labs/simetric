@@ -1,0 +1,178 @@
+#!/bin/sh
+# simetric: manage machines and read a short report, through `wrangler d1 execute`.
+# Run it anywhere; it works from the repository root. Needs CLOUDFLARE_API_TOKEN for --remote.
+#   simetric machine add <name>      prints a new token (and nothing else) on stdout
+#   simetric machine revoke <name>
+#   simetric machine list
+#   simetric report [--from <UTC time>] [--to <UTC time>]
+# SIMETRIC_LOCAL=1 uses the local database (--local) instead of the real one (--remote);
+# SIMETRIC_PERSIST=<dir> then keeps that local database in <dir>.
+set -eu
+export WRANGLER_HIDE_BANNER=true
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
+
+if [ -x "$ROOT/node_modules/.bin/wrangler" ]; then
+  WRANGLER="$ROOT/node_modules/.bin/wrangler"
+else
+  WRANGLER=wrangler
+fi
+
+if [ "${SIMETRIC_LOCAL:-}" = 1 ]; then
+  WHERE=--local
+else
+  WHERE=--remote
+fi
+
+die() { echo "simetric: $*" >&2; exit 1; }
+
+usage() {
+  cat >&2 <<'U'
+usage: simetric machine add <name>
+       simetric machine revoke <name>
+       simetric machine list
+       simetric report [--from <UTC time>] [--to <UTC time>]
+U
+  exit 2
+}
+
+# sql <statement>: runs it, leaves wrangler's JSON in $OUT.
+sql() {
+  if [ -n "${SIMETRIC_PERSIST:-}" ] && [ "$WHERE" = --local ]; then
+    OUT=$("$WRANGLER" d1 execute DB "$WHERE" --persist-to "$SIMETRIC_PERSIST" --json --command "$1") || {
+      printf '%s\n' "$OUT" >&2
+      die "wrangler failed"
+    }
+  else
+    OUT=$("$WRANGLER" d1 execute DB "$WHERE" --json --command "$1") || {
+      printf '%s\n' "$OUT" >&2
+      die "wrangler failed"
+    }
+  fi
+}
+
+# lines: the values of the column named l, one per row, from $OUT.
+lines() { printf '%s\n' "$OUT" | sed -n 's/^ *"l": "\(.*\)",\{0,1\}$/\1/p' | sed 's/"$//'; }
+
+valid_name() {
+  case "$1" in
+    '' | -* | *[!a-z0-9-]*) return 1 ;;
+  esac
+  [ "${#1}" -le 63 ]
+}
+
+need_name() {
+  [ $# -ge 1 ] || usage
+  valid_name "$1" || die "machine names are 1 to 63 characters of a-z, 0-9 and '-', not starting with '-'"
+}
+
+new_token() {
+  if command -v openssl >/dev/null 2>&1; then
+    hexpart=$(openssl rand -hex 20)
+  else
+    hexpart=$(head -c 20 /dev/urandom | od -An -v -tx1 | tr -d ' \n')
+  fi
+  [ "${#hexpart}" -eq 40 ] || die "could not make a random token"
+  printf 'smt_%s' "$hexpart"
+}
+
+sha256() {
+  if command -v shasum >/dev/null 2>&1; then
+    printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1
+  elif command -v sha256sum >/dev/null 2>&1; then
+    printf '%s' "$1" | sha256sum | cut -d' ' -f1
+  else
+    die "need shasum or sha256sum"
+  fi
+}
+
+machine_add() {
+  need_name "$@"
+  name=$1
+  sql "SELECT CASE WHEN revoked_at IS NULL THEN 'live' ELSE 'revoked' END AS l FROM machines WHERE name = '$name'"
+  state=$(lines)
+  token=$(new_token)
+  hash=$(sha256 "$token")
+  case "$state" in
+    live) die "machine '$name' already exists and is live; revoke it first to issue a new token" ;;
+    revoked)
+      sql "UPDATE machines SET token_hash = '$hash', revoked_at = NULL WHERE name = '$name'"
+      echo "machine '$name' was revoked; new token issued, samples kept" >&2
+      ;;
+    '')
+      sql "INSERT INTO machines (name, token_hash, created_at) VALUES ('$name', '$hash', CAST(strftime('%s', 'now') AS INTEGER))"
+      echo "machine '$name' added" >&2
+      ;;
+    *) die "unexpected answer from the database" ;;
+  esac
+  printf '%s\n' "$token"
+}
+
+machine_revoke() {
+  need_name "$@"
+  name=$1
+  sql "SELECT CASE WHEN revoked_at IS NULL THEN 'live' ELSE 'revoked' END AS l FROM machines WHERE name = '$name'"
+  case "$(lines)" in
+    live)
+      sql "UPDATE machines SET revoked_at = CAST(strftime('%s', 'now') AS INTEGER) WHERE name = '$name' AND revoked_at IS NULL"
+      echo "machine '$name' revoked" >&2
+      ;;
+    revoked) echo "machine '$name' was already revoked" >&2 ;;
+    *) die "no machine named '$name'" ;;
+  esac
+}
+
+machine_list() {
+  sql "SELECT printf('%-24s created %s  %s', name, datetime(created_at, 'unixepoch'), CASE WHEN revoked_at IS NULL THEN 'live' ELSE 'revoked ' || datetime(revoked_at, 'unixepoch') END) AS l FROM machines ORDER BY name"
+  lines
+}
+
+# utc_sql <value>: a SQL expression (Unix seconds) for a UTC time such as 2026-12-20 10:00 or 2026-12-20T10:00:00Z.
+utc_sql() {
+  v=$(printf '%s' "$1" | sed 's/T/ /; s/Z$//')
+  printf '%s' "$v" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}( [0-9]{2}:[0-9]{2}(:[0-9]{2})?)?$' || die "not a UTC time: $1"
+  printf "CAST(strftime('%%s', '%s') AS INTEGER)" "$v"
+}
+
+report() {
+  from='' to=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --from) [ $# -ge 2 ] || usage; from=$2; shift 2 ;;
+      --to) [ $# -ge 2 ] || usage; to=$2; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  if [ -n "$to" ]; then b=$(utc_sql "$to"); else b="CAST(strftime('%s', 'now') AS INTEGER)"; fi
+  if [ -n "$from" ]; then a=$(utc_sql "$from"); else a="($b - 3600)"; fi
+  sql "WITH w AS (SELECT $a AS a, $b AS b),
+d AS (SELECT s.machine_id, s.ts, s.ts - LAG(s.ts) OVER (PARTITION BY s.machine_id ORDER BY s.ts) AS gap
+      FROM samples s, w WHERE s.ts >= w.a AND s.ts <= w.b)
+SELECT printf('window %s to %s UTC', datetime(a, 'unixepoch'), datetime(b, 'unixepoch')) AS l FROM w
+UNION ALL
+SELECT * FROM (SELECT printf('%-24s rows %5d  first %s  last %s  largest gap %s', m.name, COUNT(d.ts),
+       COALESCE(datetime(MIN(d.ts), 'unixepoch'), '-'), COALESCE(datetime(MAX(d.ts), 'unixepoch'), '-'),
+       COALESCE(MAX(d.gap) || ' s', '-')) AS l
+FROM machines m LEFT JOIN d ON d.machine_id = m.id GROUP BY m.id ORDER BY m.name)"
+  lines
+  size=$(printf '%s\n' "$OUT" | sed -n 's/^ *"size_after": \([0-9][0-9]*\).*/\1/p' | head -n 1)
+  echo "database size: ${size:-unknown} bytes"
+}
+
+[ $# -ge 1 ] || usage
+case "$1" in
+  machine)
+    [ $# -ge 2 ] || usage
+    sub=$2
+    shift 2
+    case "$sub" in
+      add) [ $# -eq 1 ] || usage; machine_add "$@" ;;
+      revoke) [ $# -eq 1 ] || usage; machine_revoke "$@" ;;
+      list) [ $# -eq 0 ] || usage; machine_list ;;
+      *) usage ;;
+    esac
+    ;;
+  report) shift; report "$@" ;;
+  *) usage ;;
+esac

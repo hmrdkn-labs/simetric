@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The Worker's name. Change it if you want a different name for your copy.
+  "name": "simetric",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-22",
+  // Keep false: the page must only be reachable on your own address, behind the viewer gate.
+  "workers_dev": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "simetric",
+      // CHANGE: the id printed by `wrangler d1 create simetric`.
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "triggers": {
+    // Hourly run: writes hourly averages, then deletes old minute rows.
+    "crons": ["5 * * * *"]
+  },
+  // CHANGE: a hostname in a zone on your Cloudflare account.
+  "routes": [{ "pattern": "simetric.hamardikan.com", "custom_domain": true }],
+  "vars": {
+    // Days to keep minute rows. Hourly averages are kept forever.
+    "RETENTION_DAYS": "90",
+    // CHANGE (if you use Cloudflare Access): your team domain, e.g. "myteam.cloudflareaccess.com".
+    "ACCESS_TEAM_DOMAIN": "",
+    // CHANGE (if you use Cloudflare Access): the Access application's AUD tag.
+    "ACCESS_AUD": ""
+    // Without Access, set the secret instead: `wrangler secret put VIEW_PASSWORD`.
+  }
+}
