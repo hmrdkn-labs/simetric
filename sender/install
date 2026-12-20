@@ -1,14 +1,21 @@
 #!/bin/sh
 # install: set up simetric-send for the current user. No sudo.
-#   install --url <url> --machine <name> [--token-stdin]
+#   curl -fsSL <raw URL>/sender/install | sh -s -- --url <url> --name <machine>
+#   install --url <url> --name <machine> [--token-stdin]
 #   install --remove [--purge]
-# Test hook: SIMETRIC_OS (linux or darwin) picks the branch.
+# --machine is the older spelling of --name. The token is never an argument: it comes from
+# standard input (--token-stdin, only when this file is run as a file, since a piped installer's
+# standard input is the script), else from an existing ~/.config/simetric/token (mode 600), else
+# from a prompt on the terminal with echo off.
+# Run without simetric-send beside it, it downloads it from
+# ${SIMETRIC_RAW:-https://raw.githubusercontent.com/hmrdkn-labs/simetric/main}/sender/simetric-send.
+# Test hooks: SIMETRIC_OS (linux or darwin) picks the branch; SIMETRIC_TTY replaces /dev/tty.
 PATH="${PATH:+$PATH:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export PATH
 umask 077
 
 usage() {
-	printf 'usage: %s --url <url> --machine <name> [--token-stdin]\n       %s --remove [--purge]\n' "$0" "$0" >&2
+	printf 'usage: %s --url <url> --name <machine> [--token-stdin]\n       %s --remove [--purge]\n' "$0" "$0" >&2
 	exit 2
 }
 die() {
@@ -20,7 +27,12 @@ url='' machine='' token_stdin='' remove='' purge=''
 while [ $# -gt 0 ]; do
 	case $1 in
 	--url) [ $# -ge 2 ] || usage; url=$2; shift 2 ;;
-	--machine) [ $# -ge 2 ] || usage; machine=$2; shift 2 ;;
+	--name | --machine) [ $# -ge 2 ] || usage; machine=$2; shift 2 ;;
+	--token | --token=* | --password | --password=* | --secret | --secret=*)
+		printf 'install: no option takes a token: it would stay in your shell history and show in the process list.\n' >&2
+		printf 'Pipe it in with --token-stdin, keep it in ~/.config/simetric/token (mode 600), or type it at the prompt.\n' >&2
+		exit 2
+		;;
 	--token-stdin) token_stdin=1; shift ;;
 	--remove) remove=1; shift ;;
 	--purge) purge=1; shift ;;
@@ -29,7 +41,14 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$purge" ] || [ -n "$remove" ] || die "--purge only goes with --remove"
 
-here=$(cd "$(dirname "$0")" && pwd)
+# Run as a file, $0 is that script; piped into sh, it is the shell (a binary, or just "sh").
+if [ -f "$0" ] && [ "$(head -c 2 "$0" 2>/dev/null)" = '#!' ]; then
+	here=$(cd "$(dirname "$0")" && pwd)
+	piped=''
+else
+	here=''
+	piped=1
+fi
 bin_dir="$HOME/.local/bin"
 bin="$bin_dir/simetric-send"
 conf_dir="$HOME/.config/simetric"
@@ -90,7 +109,9 @@ esac
 case $machine in
 '' | *[!a-z0-9-]* | -*) die "--machine must be lowercase letters, digits and hyphens" ;;
 esac
-[ -f "$here/simetric-send" ] || die "simetric-send not found next to this installer ($here)"
+if [ -n "$piped" ] && [ -n "$token_stdin" ]; then
+	die "--token-stdin cannot be used when the installer is piped into sh: its standard input is the script. Save it to a file first, or leave the option out and type the token at the prompt."
+fi
 
 if [ "$kind" = linux ]; then
 	have_crontab ||
@@ -99,26 +120,67 @@ else
 	command -v launchctl >/dev/null 2>&1 || die "no launchctl command; is this a Mac? Nothing was changed."
 fi
 
-# Token first, so a bad token leaves nothing half-installed.
-mkdir -p "$conf_dir" "$bin_dir" "$cache"
-chmod 700 "$conf_dir" "$cache"
+# The sender program: beside this file, else downloaded to a temporary directory.
+tmp=''
+trap '[ -z "$tmp" ] || rm -rf "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+if [ -n "$here" ] && [ -f "$here/simetric-send" ]; then
+	src="$here/simetric-send"
+else
+	raw=${SIMETRIC_RAW:-https://raw.githubusercontent.com/hmrdkn-labs/simetric/main}
+	tmp=$(mktemp -d "${TMPDIR:-/tmp}/simetric-install.XXXXXX") || die "could not make a temporary directory"
+	src="$tmp/simetric-send"
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL -o "$src" "$raw/sender/simetric-send" || die "could not download $raw/sender/simetric-send"
+	elif command -v wget >/dev/null 2>&1; then
+		wget -q -O "$src" "$raw/sender/simetric-send" || die "could not download $raw/sender/simetric-send"
+	else
+		die "need curl or wget to download simetric-send"
+	fi
+	[ "$(head -n 1 "$src")" = '#!/bin/sh' ] || die "what was downloaded from $raw/sender/simetric-send is not the sender"
+fi
+
+# The token next, before anything is written, so a bad or missing token leaves nothing behind.
+token=''
 if [ -n "$token_stdin" ]; then
 	IFS= read -r token || [ -n "$token" ]
 	[ -n "$token" ] || die "no token on stdin"
-	case $token in
-	*[!A-Za-z0-9_.~-]*) die "that does not look like a token" ;;
-	esac
-	printf '%s\n' "$token" >"$conf_dir/token.tmp" && chmod 600 "$conf_dir/token.tmp" &&
-		mv "$conf_dir/token.tmp" "$conf_dir/token"
-else
-	[ -f "$conf_dir/token" ] || die "no token file at $conf_dir/token; pass --token-stdin or create it (mode 600)"
+elif [ -f "$conf_dir/token" ]; then
 	if [ -n "$(find -L "$conf_dir/token" \( -perm -040 -o -perm -020 -o -perm -010 -o -perm -004 -o -perm -002 -o -perm -001 \) -print)" ]; then
 		die "$conf_dir/token must be mode 600"
 	fi
+else
+	tty=${SIMETRIC_TTY:-/dev/tty}
+	( : <"$tty" ) 2>/dev/null ||
+		die "no token: there is no terminal to ask on. Pipe it in with --token-stdin (the installer saved to a file), or create $conf_dir/token (mode 600). Nothing was changed."
+	printf 'Token for %s (typing is hidden): ' "$machine" >&2
+	if stty -echo <"$tty" 2>/dev/null; then
+		trap 'stty echo <"$tty" 2>/dev/null; exit 1' HUP INT TERM
+		IFS= read -r token <"$tty" || [ -n "$token" ]
+		stty echo <"$tty" 2>/dev/null
+		trap 'exit 1' HUP INT TERM
+		printf '\n' >&2
+	else
+		IFS= read -r token <"$tty" || [ -n "$token" ]
+		printf '\n' >&2
+	fi
+	[ -n "$token" ] || die "no token entered. Nothing was changed."
+fi
+if [ -n "$token" ]; then
+	case $token in
+	*[!A-Za-z0-9_.~-]*) die "that does not look like a token" ;;
+	esac
+fi
+
+mkdir -p "$conf_dir" "$bin_dir" "$cache"
+chmod 700 "$conf_dir" "$cache"
+if [ -n "$token" ]; then
+	printf '%s\n' "$token" >"$conf_dir/token.tmp" && chmod 600 "$conf_dir/token.tmp" &&
+		mv "$conf_dir/token.tmp" "$conf_dir/token"
 fi
 
 printf 'url=%s\nmachine=%s\n' "$url" "$machine" >"$conf_dir/config"
-cp "$here/simetric-send" "$bin_dir/simetric-send.tmp" && chmod 755 "$bin_dir/simetric-send.tmp" &&
+cp "$src" "$bin_dir/simetric-send.tmp" && chmod 755 "$bin_dir/simetric-send.tmp" &&
 	mv "$bin_dir/simetric-send.tmp" "$bin"
 
 if [ "$kind" = linux ]; then

@@ -1,9 +1,9 @@
 #!/bin/sh
-# ./check [part...]   parts: types test sender secrets docs   (no argument: all, in that order)
+# ./check [part...]   parts: types test sender secrets site docs   (no argument: all, in that order)
 set -u
 cd "$(dirname "$0")" || exit 1
 
-PARTS="types test sender secrets docs"
+PARTS="types test sender secrets site docs"
 
 ensure_deps() {
   [ -d node_modules ] || npm ci || return 1
@@ -57,6 +57,18 @@ part_secrets() {
     rc=1
   fi
 
+  # The config in git is a template: no database id, team domain or audience tag (an instance's
+  # own values live in wrangler.instance.jsonc, which is git-ignored). Only the file as it is
+  # now is scanned; old values in history are not a failure.
+  if [ -f wrangler.jsonc ]; then
+    inst=$(grep -nE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|"ACCESS_(TEAM_DOMAIN|AUD)"[[:space:]]*:[[:space:]]*"[^"]' wrangler.jsonc | cut -c1-120)
+    if [ -n "$inst" ]; then
+      echo "wrangler.jsonc holds an instance's values (database id, Access team domain or audience tag); they belong in wrangler.instance.jsonc:" >&2
+      printf '%s\n' "$inst" >&2
+      rc=1
+    fi
+  fi
+
   if git rev-parse --verify -q HEAD >/dev/null; then
     hist=$(git log -p --all 2>/dev/null | grep -E -- "$pat" | cut -c1-120 | head -n 5)
     if [ -n "$hist" ]; then
@@ -74,18 +86,84 @@ part_secrets() {
   return $rc
 }
 
+part_site() {
+  # site/ loads nothing from another site: every src, href (stylesheet, script, image, font,
+  # icon), url(...), @import, fetch( and form action is relative. Only a plain <a href> may leave.
+  [ -d site ] || return 0
+  rc=0
+  files=$(find site -type f \( -name '*.html' -o -name '*.htm' -o -name '*.css' -o -name '*.js' -o -name '*.mjs' -o -name '*.svg' \) | sort)
+  for f in $files; do
+    # joined into one line, so a tag or url( split over lines is still seen
+    out=$(tr '\n' ' ' <"$f" | awk -v f="$f" '
+      {
+        line = $0
+        # tags: pull out each <...> and look at its attributes
+        rest = line
+        while (match(rest, /<[a-zA-Z][^>]*>?/)) {
+          tag = substr(rest, RSTART, RLENGTH)
+          rest = substr(rest, RSTART + RLENGTH)
+          name = tolower(tag); sub(/^<[ \t]*/, "", name); sub(/[^a-z0-9].*$/, "", name)
+          t = tag
+          while (match(t, /(src|href|action|srcset|poster|data|xlink:href)[ \t]*=[ \t]*("[^"]*"|\x27[^\x27]*\x27|[^ \t>]+)/)) {
+            a = substr(t, RSTART, RLENGTH)
+            t = substr(t, RSTART + RLENGTH)
+            attr = tolower(a); sub(/[ \t]*=.*/, "", attr)
+            v = a; sub(/^[^=]*=[ \t]*/, "", v); gsub(/^["\x27]|["\x27]$/, "", v)
+            if (name == "a" && attr == "href") continue
+            if (v ~ /^[a-zA-Z][a-zA-Z0-9+.-]*:/ && v !~ /^(#|mailto:|data:)/ || v ~ /^\/\//)
+              printf "%s: <%s %s> goes to another site: %s\n", f, name, attr, v
+          }
+        }
+        # url(...) in CSS or inline style
+        t = line
+        while (match(t, /url\([ \t]*("[^"]*"|\x27[^\x27]*\x27|[^)]*)\)/)) {
+          u = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
+          sub(/^url\([ \t]*/, "", u); sub(/[ \t]*\)$/, "", u); gsub(/^["\x27]|["\x27]$/, "", u)
+          if (u ~ /^[a-zA-Z][a-zA-Z0-9+.-]*:/ && u !~ /^data:/ || u ~ /^\/\//)
+            printf "%s: url() goes to another site: %s\n", f, u
+        }
+        # @import "..." / @import url(...) is caught above for url(); the bare string form here
+        if (match(line, /@import[ \t]*["\x27][^"\x27]*["\x27]/)) {
+          u = substr(line, RSTART, RLENGTH); sub(/^@import[ \t]*["\x27]/, "", u); sub(/["\x27]$/, "", u)
+          if (u ~ /^[a-zA-Z][a-zA-Z0-9+.-]*:/ || u ~ /^\/\//)
+            printf "%s: @import goes to another site: %s\n", f, u
+        }
+        # fetch( / XMLHttpRequest / import( / WebSocket / EventSource with an absolute address
+        t = line
+        while (match(t, /(fetch|import|WebSocket|EventSource)[ \t]*\([ \t]*["\x27`][ \t]*([a-zA-Z][a-zA-Z0-9+.-]*:|\/\/)/)) {
+          printf "%s: %s( with an absolute address\n", f, substr(t, RSTART, RLENGTH)
+          t = substr(t, RSTART + RLENGTH)
+        }
+        if (line ~ /\.open[ \t]*\([ \t]*["\x27][A-Za-z]+["\x27][ \t]*,[ \t]*["\x27][ \t]*([a-zA-Z][a-zA-Z0-9+.-]*:|\/\/)/)
+          printf "%s: XMLHttpRequest to an absolute address\n", FILENAME, NR
+      }
+    ')
+    if [ -n "$out" ]; then
+      printf '%s\n' "$out" >&2
+      rc=1
+    fi
+  done
+  [ "$rc" -eq 0 ] || echo "site/ must load nothing from another site; only a plain <a href> may leave" >&2
+  return $rc
+}
+
 part_docs() {
-  # Every command in the Command column of SPEC.md section 7 must be a part ./check knows
-  # (or an executable file, or "none").
-  rows=$(awk '
-    /^## 7\./ { on = 1; next }
-    /^## /    { on = 0 }
-    on && /^\|/ { print }
-  ' SPEC.md | sed '1,2d')
-  if [ -z "$rows" ]; then
-    echo "SPEC.md: no rule table found under '## 7.'" >&2
-    return 1
-  fi
+  # Every command in the Command column of the rule tables in SPEC.md (sections 7 and 9.5)
+  # must be a part ./check knows (or an executable file, or "none").
+  rows=''
+  for sec in '## 7\.' '### 9\.5'; do
+    got=$(awk -v sec="$sec" '
+      $0 ~ "^" sec { on = 1; next }
+      /^##/ { on = 0 }
+      on && /^\|/ { print }
+    ' SPEC.md | sed '1,2d')
+    if [ -z "$got" ]; then
+      echo "SPEC.md: no rule table found under '$sec'" >&2
+      return 1
+    fi
+    rows="$rows$got
+"
+  done
   rc=0
   oldifs=$IFS
   IFS='
@@ -95,10 +173,10 @@ part_docs() {
     case "$cmd" in
       none) continue ;;
       "./check "*)
-        for p in ${cmd#./check }; do
+        for named in ${cmd#./check }; do
           case " $PARTS " in
-            *" $p "*) ;;
-            *) echo "SPEC.md names './check $p' but ./check has no part '$p'" >&2; rc=1 ;;
+            *" $named "*) ;;
+            *) echo "SPEC.md names './check $named' but ./check has no part '$named'" >&2; rc=1 ;;
           esac
         done
         ;;

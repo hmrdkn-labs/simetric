@@ -4,20 +4,44 @@
 #   simetric machine add <name>      prints a new token (and nothing else) on stdout
 #   simetric machine revoke <name>
 #   simetric machine list
+#   simetric migrate                 applies migrations/ to the database (safe to repeat)
 #   simetric report [--from <UTC time>] [--to <UTC time>]
 # SIMETRIC_LOCAL=1 uses the local database (--local) instead of the real one (--remote);
 # SIMETRIC_PERSIST=<dir> then keeps that local database in <dir>.
+# Config: wrangler gets `-c $SIMETRIC_CONFIG` if that is set, else `-c wrangler.instance.jsonc`
+# if that file exists in the repository root, else no -c (wrangler.jsonc, the template).
+# SIMETRIC_WRANGLER=<program> replaces wrangler (used by the tests).
 set -eu
 export WRANGLER_HIDE_BANNER=true
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+CONFIG=${SIMETRIC_CONFIG:-}
+case $CONFIG in
+  '' | /*) ;;
+  *) CONFIG=$PWD/$CONFIG ;;
+esac
 cd "$ROOT"
 
-if [ -x "$ROOT/node_modules/.bin/wrangler" ]; then
+if [ -n "${SIMETRIC_WRANGLER:-}" ]; then
+  WRANGLER=$SIMETRIC_WRANGLER
+elif [ -x "$ROOT/node_modules/.bin/wrangler" ]; then
   WRANGLER="$ROOT/node_modules/.bin/wrangler"
 else
   WRANGLER=wrangler
 fi
+
+if [ -z "$CONFIG" ] && [ -f "$ROOT/wrangler.instance.jsonc" ]; then
+  CONFIG=$ROOT/wrangler.instance.jsonc
+fi
+
+# wr <wrangler arguments>: wrangler, with the chosen config.
+wr() {
+  if [ -n "$CONFIG" ]; then
+    "$WRANGLER" "$@" -c "$CONFIG"
+  else
+    "$WRANGLER" "$@"
+  fi
+}
 
 if [ "${SIMETRIC_LOCAL:-}" = 1 ]; then
   WHERE=--local
@@ -32,6 +56,7 @@ usage() {
 usage: simetric machine add <name>
        simetric machine revoke <name>
        simetric machine list
+       simetric migrate
        simetric report [--from <UTC time>] [--to <UTC time>]
 U
   exit 2
@@ -40,12 +65,12 @@ U
 # sql <statement>: runs it, leaves wrangler's JSON in $OUT.
 sql() {
   if [ -n "${SIMETRIC_PERSIST:-}" ] && [ "$WHERE" = --local ]; then
-    OUT=$("$WRANGLER" d1 execute DB "$WHERE" --persist-to "$SIMETRIC_PERSIST" --json --command "$1") || {
+    OUT=$(wr d1 execute DB "$WHERE" --persist-to "$SIMETRIC_PERSIST" --json --command "$1") || {
       printf '%s\n' "$OUT" >&2
       die "wrangler failed"
     }
   else
-    OUT=$("$WRANGLER" d1 execute DB "$WHERE" --json --command "$1") || {
+    OUT=$(wr d1 execute DB "$WHERE" --json --command "$1") || {
       printf '%s\n' "$OUT" >&2
       die "wrangler failed"
     }
@@ -128,6 +153,14 @@ machine_list() {
   lines
 }
 
+migrate() {
+  if [ -n "${SIMETRIC_PERSIST:-}" ] && [ "$WHERE" = --local ]; then
+    wr d1 migrations apply DB "$WHERE" --persist-to "$SIMETRIC_PERSIST" || die "wrangler failed"
+  else
+    wr d1 migrations apply DB "$WHERE" || die "wrangler failed"
+  fi
+}
+
 # utc_sql <value>: a SQL expression (Unix seconds) for a UTC time such as 2026-12-20 10:00 or 2026-12-20T10:00:00Z.
 utc_sql() {
   v=$(printf '%s' "$1" | sed 's/T/ /; s/Z$//')
@@ -173,6 +206,7 @@ case "$1" in
       *) usage ;;
     esac
     ;;
+  migrate) [ $# -eq 1 ] || usage; migrate ;;
   report) shift; report "$@" ;;
   *) usage ;;
 esac
