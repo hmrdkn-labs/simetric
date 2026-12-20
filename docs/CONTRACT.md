@@ -169,6 +169,9 @@ counted (its sample may not have arrived).
 - `stats`: over the points' range; `max` is the true peak (from minute rows or the stored
   maxima), `*_bytes` are used bytes. `null` when the machine has no sample in the range.
 - Still `cache-control: no-store`; unknown `range` still 400.
+- As built (data brief): `from` is floored, so `90d` returns 91 segments and `7d` 84 or 85: the
+  page sizes the bar from `segments.length`. `first` is `MIN(samples.ts)` unless that first
+  hour's minute rows are gone. Points on `1h` and `24h` stop before the current minute.
 
 ## The page
 
