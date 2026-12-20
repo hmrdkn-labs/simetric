@@ -38,8 +38,9 @@ part_sender() {
 
 part_secrets() {
   rc=0
-  # token of the real shape, Cloudflare API token shapes, private key headers
-  pat='smt_[0-9a-f]{40}|cf(ut|at)_[A-Za-z0-9]{30,}|CLOUDFLARE_API_TOKEN[[:space:]]*[=:][[:space:]]*["'"'"']?[A-Za-z0-9_-]{35,}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+  # token of the real shape, Cloudflare API token shapes, private key headers (a line of its
+  # own, as in a real key file, so prose that names the header is not a hit; [+-] is a diff mark)
+  pat='smt_[0-9a-f]{40}|cf(ut|at)_[A-Za-z0-9]{30,}|CLOUDFLARE_API_TOKEN[[:space:]]*[=:][[:space:]]*["'"'"']?[A-Za-z0-9_-]{35,}|^[+-]?-----BEGIN [A-Z ]*PRIVATE KEY-----[[:space:]]*$'
 
   files=$(git ls-files -co --exclude-standard) || return 1
   hits=$(printf '%s\n' "$files" | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done | xargs grep -InE -- "$pat" 2>/dev/null)

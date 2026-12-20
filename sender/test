@@ -406,8 +406,7 @@ expect "macOS install: exit 0" 0 "$rc"
 case $(cat "$T/out") in *'HTTP 204'*) ok "macOS install: prints the HTTP status of the first sample" ;; *) bad "macOS install: prints the HTTP status" "$(cat "$T/out" "$T/err")" ;; esac
 truth "macOS install: plist label" grep -q '<string>com.simetric.send</string>' "$plist"
 truth "macOS install: plist uses the absolute script path" grep -q "<string>$H/.local/bin/simetric-send</string>" "$plist"
-truth "macOS install: plist StartInterval 60" grep -q -A1 '<key>StartInterval</key>' "$plist"
-expect "macOS install: StartInterval is 60" '<integer>60</integer>' "$(grep -A1 '<key>StartInterval</key>' "$plist" | tail -n 1 | tr -d '\t ')"
+expect "macOS install: runs at the top of every minute" '<dict/>' "$(grep -A1 '<key>StartCalendarInterval</key>' "$plist" | tail -n 1 | tr -d '\t ')"
 truth "macOS install: RunAtLoad true" grep -q -A1 '<key>RunAtLoad</key>' "$plist"
 truth "macOS install: output to /dev/null" test "$(grep -c '<string>/dev/null</string>' "$plist")" -eq 2
 truth "macOS install: no \$HOME left in the plist" test -z "$(grep 'HOME' "$plist")"

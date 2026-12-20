@@ -143,8 +143,8 @@ else
 	<array>
 		<string>$bin</string>
 	</array>
-	<key>StartInterval</key>
-	<integer>60</integer>
+	<key>StartCalendarInterval</key>
+	<dict/>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>StandardOutPath</key>

@@ -69,7 +69,9 @@ environment when wrangler needs it.
   already exist with mode 600. `sender/install --remove` removes the script, the cron line or
   launch agent, and the cache; it leaves `~/.config/simetric/` unless `--purge` is also given.
 - macOS launch agent label: `com.simetric.send`, file
-  `~/Library/LaunchAgents/com.simetric.send.plist`, `StartInterval` 60, `RunAtLoad` true.
+  `~/Library/LaunchAgents/com.simetric.send.plist`, `StartCalendarInterval` an empty dict (the
+  top of every minute, like cron; a 60-second interval drifts across minute boundaries and
+  leaves a minute with two samples and the next with none), `RunAtLoad` true.
 - Linux crontab line: `* * * * * "$HOME/.local/bin/simetric-send" >/dev/null 2>&1 # simetric`.
 
 ## `./check`
