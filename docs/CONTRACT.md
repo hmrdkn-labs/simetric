@@ -80,3 +80,137 @@ environment when wrangler needs it.
 and exits non-zero if any part failed. The `sender` part runs `sender/test` (owned by the sender
 brief: it does `sh -n`, `shellcheck` when present, and the sender's and installer's tests) and
 also `sh -n` plus `shellcheck` on `bin/simetric` and `check` themselves.
+
+---
+
+# Slice 2 (SPEC.md section 9)
+
+Fixed by the second orchestrator on 2026-12-20. Where this part and the part above differ, this
+part wins. Deviation from the spec, on purpose: `hourly` also gains three **minima** (9.2 lists
+only maxima, 9.1 asks for a band "from the minimum to the maximum"; both cannot hold otherwise).
+
+## Tables and migrations
+
+- `schema.sql` is replaced by `migrations/` (wrangler's own D1 migrations, which record what ran
+  in the table `d1_migrations`, so applying twice changes nothing):
+  - `migrations/0001_init.sql`: the former `schema.sql`, unchanged (`CREATE TABLE IF NOT EXISTS`,
+    so it is harmless on a database made from `schema.sql`).
+  - `migrations/0002_reporting.sql`: `ALTER TABLE hourly ADD COLUMN` for `n INTEGER NOT NULL
+    DEFAULT 0`, and `cpu_min`, `cpu_max`, `mem_min`, `mem_max`, `disk_min`, `disk_max` (`REAL`,
+    nullable, percent 0 to 100), then one `UPDATE hourly` that refills all seven from the minute
+    rows of the same machine and hour. A row whose minute rows are gone keeps `n = 0` and nulls;
+    readers use `COALESCE(x_max, the row's average)`. No `DELETE`, no `DROP`, no table rebuild.
+- Applied with `wrangler d1 migrations apply DB --remote [-c <config>]` (`bin/simetric migrate`
+  wraps it). In tests with `applyD1Migrations` from `cloudflare:test`.
+- `hourly.n` = minute rows in that hour (1 to 60). The hourly run writes all seven new columns.
+
+## Instance config
+
+- `wrangler.jsonc` in git: placeholders only (`database_id` `"REPLACE-WITH-YOUR-D1-DATABASE-ID"`,
+  empty `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`, route pattern `"simetric.example.com"`).
+- A copy's own values live in `wrangler.instance.jsonc` (git-ignored, beside `wrangler.jsonc`):
+  `cp wrangler.jsonc wrangler.instance.jsonc`, fill in, `wrangler deploy -c wrangler.instance.jsonc`.
+- `bin/simetric` passes `-c "$SIMETRIC_CONFIG"` if set, else `-c wrangler.instance.jsonc` if that
+  file exists, else nothing. New subcommand `bin/simetric migrate` (the apply command above).
+
+## `GET /api/series?range=1h|24h|7d|90d|all`
+
+All times Unix seconds, UTC. `E` = `now` floored to the minute: the current minute is never
+counted (its sample may not have arrived).
+
+| range | points from | `step` | `averaged` | `from` | `seg` (reporting segment) |
+|---|---|---|---|---|---|
+| `1h` | minute rows | 60 | false | E − 3600 | 60 (60 segments) |
+| `24h` | minute rows | 60 | false | E − 86400 | 1200 (72) |
+| `7d` | minute rows, 10-minute buckets | 600 | true | E − 604800, floored to 600 | 7200 (84) |
+| `90d` | `hourly` (+ minute rows for hours it lacks) | 7200 | true | E − 7776000, floored to 3600 | 86400 (90) |
+| `all` | as `24h` when the span is at most 25 h, as `7d` up to 10 days, else as `90d` with `step` = the hours that keep it under 1,500 points | 60 / 600 / n × 3600 | false / true / true | the earliest first sample of any machine, floored to `step` | span ÷ 90, rounded up to a whole minute (minute sources) or hour (`hourly`); at most 90 segments |
+
+```json
+{
+  "range": "7d", "now": 1766240012, "from": 1765635000, "to": 1766239980,
+  "step": 600, "averaged": true, "seg": 7200,
+  "machines": [
+    {
+      "name": "edge",
+      "state": "reporting",
+      "first": 1765700040,
+      "last": {"ts": 1766239920, "cpu_pct": 3.1, "cpu_cores": 4, "mem_used": 1, "mem_total": 2, "disk_used": 1, "disk_total": 2},
+      "points": [[1765700400, 3.1, 41.2, 60.0, 1.0, 9.9, 40.8, 41.9, 60.0, 60.0]],
+      "segments": [null, null, 0.5, 1, 1, 0],
+      "share": 99.3,
+      "stats": {"cpu": {"avg": 3.2, "max": 71.0},
+                "mem": {"avg": 41.0, "max": 55.1, "avg_bytes": 1, "max_bytes": 2},
+                "disk": {"avg": 60.0, "max": 60.1, "avg_bytes": 1, "max_bytes": 2}}
+    }
+  ]
+}
+```
+
+- `to` = `E`. `machines`: **every** row of `machines`, by name, whether or not it has points in
+  the range (a silent machine must still be listed).
+- `state`: `revoked` when `revoked_at` is set; otherwise from `now − last.ts`: `reporting` under
+  180 s, `late` 180 to 900 s, `silent` over 900 s or when it has never sent a sample.
+- `first`: the machine's first sample ever (the smaller of `MIN(samples.ts)` and
+  `MIN(hourly.ts)`; hour precision once its first minute rows are past the retention). `null` if
+  none. `last`: its newest minute row, or `null`.
+- `points`: ascending by time; a bucket with no sample has no point (the page breaks the line
+  where two points are more than 1.5 × `step` apart). `[t, cpu, mem, disk]` in percent when
+  `averaged` is false; `[t, cpu, mem, disk, cpu_min, cpu_max, mem_min, mem_max, disk_min,
+  disk_max]` when true. Two decimals.
+- **Reporting.** A minute counts when it has a sample. For a machine, the counted span is
+  `[max(from, first), min(E, revoked_at))`.
+  - `share`: reported minutes in the span ÷ minutes in the span × 100, one decimal; `null` when
+    the span is empty. The same number whether the minutes are counted from minute rows or summed
+    from `hourly.n` (hours `hourly` lacks are counted from minute rows).
+  - `segments`: `ceil((E − from) / seg)` entries, segment `i` covers
+    `[from + i·seg, from + (i+1)·seg)` cut to the counted span; each is reported ÷ counted
+    minutes (0 to 1, three decimals), or `null` when the segment has no counted minute.
+- `stats`: over the points' range; `max` is the true peak (from minute rows or the stored
+  maxima), `*_bytes` are used bytes. `null` when the machine has no sample in the range.
+- Still `cache-control: no-store`; unknown `range` still 400.
+
+## The page
+
+- Sources live in `page/`: `page.html` (shell), `page.css`, `page.js` (the whole app),
+  `demo-data.js` (the made-up data generator). `bin/build-page` (Node, no dependencies) inlines
+  them into the two generated, committed files: `src/page-html.ts` (what the Worker serves) and
+  `site/demo/index.html` (the same page plus `demo-data.js` and a visible "Demo: made-up data"
+  banner). `./check page` fails when either generated file is stale.
+- `page.js` gets its data from `window.SIMETRIC_SOURCE(range)` (returns a promise of the JSON
+  above) when that is defined, otherwise from `fetch("/api/series?range=" + range)`.
+- `demo-data.js` defines `window.SIMETRIC_SOURCE` and exports the same generator for Node
+  (`module.exports` when `module` exists). `generate(range, nowSeconds, seed)` is deterministic
+  and returns the exact JSON shape above for five machines, including: one silent, one late, one
+  with a gap in the middle of the range, one added mid-range, and one above 90% on some meter.
+- Routes inside the page: `#/` (overview) and `#/m/<name>` (one machine); `?range=` is not used,
+  the range lives in the hash as `#/…?r=24h` so the back button restores it.
+- Screenshots: `docs/screenshots/{overview,machine}-{light,dark}-{1440,390}.png` (eight files).
+
+## Sender install, one line
+
+`curl -fsSL https://raw.githubusercontent.com/hmrdkn-labs/simetric/main/sender/install | sh -s -- --url <address> --name <machine>`
+
+- `--name` is the new spelling; `--machine` stays as an alias.
+- Run without `simetric-send` beside it (as when piped), the installer downloads it from
+  `${SIMETRIC_RAW:-https://raw.githubusercontent.com/hmrdkn-labs/simetric/main}/sender/simetric-send`
+  with `curl`, or `wget` where there is no `curl`.
+- The token, in this order: `--token-stdin` reads standard input (only possible when the
+  installer runs from a file, since a piped installer's standard input is the script); else an
+  existing `~/.config/simetric/token` of mode 600 is kept; else it prompts on `/dev/tty` with
+  echo off. No option takes a token: `--token <x>` and anything like it is refused with a message
+  that says why.
+
+## `./check`
+
+Parts, in this order: `types test page sender secrets site docs`.
+- `page`: `bin/build-page --check` (generated files are current), then a Node test that loads the
+  built page in a headless DOM (`jsdom`, a dev dependency) with the demo generator as its source
+  and fails on any script error, on an empty chart, and unless the overview shows the status
+  sentence and five rows and the machine view shows three charts, the reporting bar and the
+  average and peak figures.
+- `secrets` also fails when `wrangler.jsonc` holds a D1 database id (a UUID), a non-empty
+  `ACCESS_TEAM_DOMAIN` or a non-empty `ACCESS_AUD`.
+- `site`: every `src`, `href` (stylesheets, scripts, images, fonts, icons), `url(…)`, `@import`,
+  `fetch(` and `<form action>` in `site/**` is relative; only plain `<a href>` links may leave.
+- `docs` reads the rule tables under both `## 7.` and `### 9.5`.
