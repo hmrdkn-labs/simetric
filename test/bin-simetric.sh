@@ -10,7 +10,7 @@ S=bin/simetric
 fail() { echo "FAIL: $*" >&2; exit 1; }
 WR=node_modules/.bin/wrangler
 
-"$WR" d1 execute DB --local --persist-to "$STATE" --file schema.sql >/dev/null
+"$WR" d1 migrations apply DB --local --persist-to "$STATE" >/dev/null
 
 t1=$($S machine add alpha 2>/dev/null)
 echo "$t1" | grep -Eq '^smt_[0-9a-f]{40}$' || fail "add did not print only a token: $t1"
