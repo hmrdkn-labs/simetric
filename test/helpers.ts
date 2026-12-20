@@ -49,7 +49,8 @@ export function post(token: string | null, body: unknown, raw = false): Promise<
 }
 
 export function call(req: Request, over: Partial<Env> = {}): Promise<Response> {
-  return worker.fetch(req, { ...(env as unknown as Env), ...over });
+  // The viewer settings in wrangler.jsonc are one instance's; a test sets its own.
+  return worker.fetch(req, { ...(env as unknown as Env), ACCESS_TEAM_DOMAIN: "", ACCESS_AUD: "", ...over });
 }
 
 export async function count(table: string): Promise<number> {

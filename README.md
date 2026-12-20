@@ -188,7 +188,16 @@ The schema uses `CREATE TABLE IF NOT EXISTS`, so running it again does no harm.
 **6. Decide who may read the page.** The page and `/api/*` are closed until you choose one of
 these. With neither, they answer 503.
 
-*Option A, a password.* Do this after step 7, because the Worker must exist first:
+*Option A, a password.* First empty the two Access values in `wrangler.jsonc`, lines 27 and 29.
+The repository ships with its author's values there, and while both are set the Worker uses
+Access and ignores the password (every request gets 403):
+
+```jsonc
+"ACCESS_TEAM_DOMAIN": "",
+"ACCESS_AUD": ""
+```
+
+Then, after step 7, because the Worker must exist first:
 
 ```sh
 node_modules/.bin/wrangler secret put VIEW_PASSWORD
