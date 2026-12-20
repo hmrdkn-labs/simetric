@@ -75,8 +75,8 @@ function checkMachine(p, averaged) {
     assert.equal(c.querySelectorAll("path.band").length, averaged ? 1 : 0);
     if (averaged) assert.match(c.querySelector("path.band").getAttribute("d"), /^M.*Z/);
   }
-  assert.match(charts[1].querySelector(".t").textContent, /\d GB/, "memory in bytes");
-  assert.match(charts[2].querySelector(".t").textContent, /\d GB|\d TB/, "disk in bytes");
+  assert.match(charts[1].querySelector(".t").textContent, /\d\sGB/, "memory in bytes");
+  assert.match(charts[2].querySelector(".t").textContent, /\d\s(GB|TB)/, "disk in bytes");
   assert.ok(p.doc.querySelectorAll(".bar.big .seg").length >= 24, "reporting bar");
   assert.match(p.doc.querySelector(".panel .share").textContent, /\d+\.\d% reporting/);
   assert.equal(p.doc.querySelectorAll(".readout .rv").length, 3, "cursor readout reads all three");
@@ -205,4 +205,60 @@ test("demo data has the contract's shape and the five cases", () => {
   assert.equal(by.edge.segments[0], null, "added mid-range: empty before its first sample");
   assert.ok(by["web-1"].segments.some((s) => s !== null && s < 0.5), "a gap in the middle");
   assert.ok(by["db-1"].last.disk_used / by["db-1"].last.disk_total > 0.9);
+});
+
+test("refresh: the full series once, then only the state each minute, the full series again at 10 minutes (24h)", async () => {
+  let clock = 0;
+  let tick = null;
+  const calls = [];
+  const silentAfter = { at: Infinity };
+  const source = (r, only) => {
+    calls.push([r, only]);
+    const d = generate(r, NOW + clock / 1000, 0, only);
+    if (clock >= silentAfter.at) {
+      const m = d.machines.find((x) => x.name === "edge");
+      m.state = "silent";
+      m.last = { ...m.last, ts: NOW - 3600 };
+    }
+    return Promise.resolve(d);
+  };
+  const errors = [];
+  const dom = new JSDOM(workerHtml, {
+    url: "http://localhost/",
+    runScripts: "dangerously",
+    pretendToBeVisual: true,
+    beforeParse(w) {
+      w.SIMETRIC_SOURCE = source;
+      w.Date.now = () => NOW * 1000 + clock;
+      w.setInterval = (fn) => { tick = fn; return 1; };
+      w.addEventListener("error", (e) => errors.push(String(e.error || e.message)));
+    },
+  });
+  const doc = dom.window.document;
+  try {
+    await until(() => doc.querySelectorAll("#main a.row").length === 5, "rows");
+    assert.deepEqual(calls, [["24h", undefined]]);
+    const sentence = () => doc.querySelector("#sentence .txt").textContent;
+    assert.match(sentence(), /^2 machines are not reporting/);
+    for (let i = 1; i <= 9; i++) {
+      clock = i * 60000;
+      if (i === 5) silentAfter.at = clock;
+      tick();
+      await until(() => calls.length === i + 1, "request " + i);
+      if (i === 5) await until(() => /^3 machines are not reporting.*edge for /.test(sentence()), "sentence after a state-only answer");
+    }
+    assert.deepEqual(calls.slice(1), new Array(9).fill(["24h", "state"]));
+    assert.match(doc.querySelector("#foot").textContent, /charts drawn/);
+    clock = 10 * 60000;
+    tick();
+    await until(() => calls.length === 11, "full request at 10 minutes");
+    assert.deepEqual(calls[10], ["24h", undefined]);
+    await until(() => !/charts drawn/.test(doc.querySelector("#foot").textContent), "footer after a full answer");
+    assert.deepEqual(errors, []);
+  } finally { dom.window.close(); }
+});
+
+test("demo data: only=state keeps name, state, first, last and drops the rest", () => {
+  const d = generate("7d", NOW, 0, "state");
+  for (const m of d.machines) assert.deepEqual(Object.keys(m), ["name", "state", "first", "last"]);
 });

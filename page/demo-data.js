@@ -58,14 +58,13 @@
     var out = { step: 60, averaged: false, seg: 1200, from: E - DAY, hourly: false };
     if (range === "1h") { out.from = E - 3600; out.seg = 60; }
     else if (range === "24h") { /* defaults */ }
-    else if (range === "7d") { out.step = 600; out.averaged = true; out.seg = 7200; out.from = Math.floor((E - 7 * DAY) / 600) * 600; }
+    else if (range === "7d") { out.step = 3600; out.averaged = true; out.seg = 7200; out.hourly = true; out.from = Math.floor((E - 7 * DAY) / 3600) * 3600; }
     else if (range === "90d") { out.step = 7200; out.averaged = true; out.seg = DAY; out.hourly = true; out.from = Math.floor((E - 90 * DAY) / 3600) * 3600; }
     else {
       var earliest = E;
       machines.forEach(function (m) { earliest = Math.min(earliest, E - m.first); });
       var span = E - earliest;
       if (span <= 25 * 3600) { out.step = 60; out.averaged = false; }
-      else if (span <= 10 * DAY) { out.step = 600; out.averaged = true; }
       else { out.step = Math.max(1, Math.ceil(span / 3600 / 1500)) * 3600; out.averaged = true; out.hourly = true; }
       out.from = Math.floor(earliest / out.step) * out.step;
       var unit = out.hourly ? 3600 : 60;
@@ -74,7 +73,7 @@
     return out;
   }
 
-  function generate(range, nowSeconds, seed) {
+  function generate(range, nowSeconds, seed, only) {
     var now = nowSeconds;
     var E = Math.floor(now / 60) * 60;
     var p = plan(range, E, MACHINES);
@@ -155,6 +154,9 @@
       };
     });
 
+    if (only === "state") {
+      machines = machines.map(function (m) { return { name: m.name, state: m.state, first: m.first, last: m.last }; });
+    }
     return {
       range: range, now: now, from: p.from, to: E, step: p.step, averaged: p.averaged, seg: p.seg,
       machines: machines
@@ -184,8 +186,8 @@
 
   if (typeof module !== "undefined" && module.exports) module.exports = { generate: generate, seedRows: seedRows };
   if (typeof window !== "undefined") {
-    window.SIMETRIC_SOURCE = function (range) {
-      return Promise.resolve(generate(range, Math.floor(Date.now() / 1000), 0));
+    window.SIMETRIC_SOURCE = function (range, only) {
+      return Promise.resolve(generate(range, Math.floor(Date.now() / 1000), 0, only));
     };
   }
 })();
