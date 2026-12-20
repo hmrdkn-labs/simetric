@@ -13,7 +13,9 @@ CPU, memory and disk for a handful of machines, as one page, on one Cloudflare W
 
 Nothing, for five machines, on Cloudflare's free plan. Five machines sending one sample a
 minute use about 7% of the free daily request allowance and about 15% of the free daily
-rows-written allowance. The free plan holds about 34 machines. Numbers and arithmetic are in
+rows-written allowance. One page left open all day reads at most about a fifth of the free
+daily rows-read allowance (the worst case, on the 24 hours view, is worked out below). The
+free plan holds about 34 machines. Numbers and arithmetic are in
 [Size and price](#size-and-price).
 
 ## Deploy your own
@@ -215,8 +217,30 @@ token lookup).
 |---|---|---|---|
 | Worker requests | 100,000 per day | 10 million per month included | 7,400 per day; 222,700 per month |
 | D1 rows written | 100,000 per day | 50 million per month included | 14,500 per day; 435,600 per month |
-| D1 rows read | 5 million per day | 25 billion per month included | well under both |
+| D1 rows read | 5 million per day | 25 billion per month included | 0.2 to 1.1 million a day per tab left open, see below |
 | D1 storage | 5 GB total | 5 GB included | 26 to 65 MB with retention |
+
+**D1 rows read by an open page.** Measured with `meta.rows_read` in `test/series.test.ts`: five
+machines, a minute row for each of the last 8 days, hourly rows for 100 days. The page asks for
+the full series when you open it or change the range, then every minute for the state only
+(25 rows: the machines, their first and newest sample), and for the full series again every
+minute on 1 hour, every 10 minutes on 24 hours, every 30 minutes on the longer ranges.
+
+| Range | Rows, one full request | Rows, one `only=state` request | Full + state requests a day | Rows a day, one tab open all day | Share of the free 5 million |
+|---|---|---|---|---|---|
+| 1 hour | 334 | 25 | 1,440 + 0 | 480,960 | 10% |
+| 24 hours | 7,234 | 25 | 144 + 1,296 | 1,074,096 | 21% |
+| 7 days | 2,973 | 25 | 48 + 1,392 | 177,504 | 4% |
+| 90 days | 12,933 | 25 | 48 + 1,392 | 655,584 | 13% |
+| All (100 days of history) | 14,133 | 25 | 48 + 1,392 | 713,184 | 14% |
+
+**Worst case: one tab on the 24 hours view, left open all day, reads about 1.07 million rows,
+21% of the free allowance.** Five such tabs spend all of it; D1 then refuses every query,
+including the senders' token lookups, until the day rolls over. The senders themselves read
+about 7,200 rows a day (one token lookup per sample). A hidden tab asks for nothing. The `all`
+range reads more as the history grows (one hourly row per machine per hour, 43,800 a year for
+five machines in each full request), so a tab left on `all` for a database a year old reads
+about 2.1 million rows a day.
 
 Each machine writes 1,440 + 1,440 + 24 = 2,904 rows a day, so the free limit of 100,000 rows
 written a day holds about 34 machines. Allowances change; check the two pages above before you

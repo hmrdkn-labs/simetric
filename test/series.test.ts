@@ -79,7 +79,7 @@ describe("/api/series: request", () => {
     };
     expect(await shape("1h")).toEqual([E - 3600, E, 60, false, 60]);
     expect(await shape("24h")).toEqual([E - 86400, E, 60, false, 1200]);
-    expect(await shape("7d")).toEqual([E - 604800, E, 600, true, 7200]);
+    expect(await shape("7d")).toEqual([Math.floor((E - 604800) / 3600) * 3600, E, 3600, true, 7200]);
     expect(await shape("90d")).toEqual([Math.floor((E - 7776000) / 3600) * 3600, E, 7200, true, 86400]);
     const s = await series("1h");
     expect(s.now).toBe(NOW_S);
@@ -191,9 +191,9 @@ describe("/api/series: machines, state, points, stats", () => {
     await put(a.id, spike, 90);
     await runHourly(env as unknown as Env, NOW); // hour 09:00 is finished: stored as an hourly row with its maximum
     const bucket = (s: Series, at: number) => byName(s, "spike").points.find((p) => p[0] === at)!;
-    // 7d: ten-minute buckets from minute rows. 09:40 holds nine minutes at 10 and one at 90.
+    // 7d: one-hour buckets, from the hourly row (09:00, one minute at 90) and minute rows (10:00 to 10:29)
     const s7 = await series("7d");
-    expect(bucket(s7, t("09:40"))).toEqual([t("09:40"), 18, 50, 25, 10, 90, 50, 50, 25, 25]);
+    expect(bucket(s7, t("09:00"))).toEqual([t("09:00"), 11.33, 50, 25, 10, 90, 50, 50, 25, 25]);
     expect(byName(s7, "spike").stats).toEqual({
       cpu: { avg: 10.89, max: 90 }, // 89 minutes at 10 and one at 90, averaged over 90 minutes
       mem: { avg: 50, max: 50, avg_bytes: 500, max_bytes: 500 },
@@ -213,9 +213,10 @@ describe("/api/series: machines, state, points, stats", () => {
     // first 05:00; 05:30 to 05:45 missing; 06:30 to 08:30 (one whole segment) missing
     await fill(a.id, t("05:00"), E, { gaps: [[t("05:30"), t("05:45")], [t("06:30"), t("08:30")]] });
     const m = byName(await series("7d"), "x");
-    expect(m.segments.length).toBe(84);
-    expect(m.segments.slice(0, 81)).toEqual(new Array(81).fill(null)); // before 04:30: nothing; 04:30 to 06:30 is segment 81
-    expect(m.segments.slice(81)).toEqual([0.833, 0, 1]);
+    // from is E - 7 days floored to the hour (10:00): 85 segments, the last one [10:00, 10:30)
+    expect(m.segments.length).toBe(85);
+    expect(m.segments.slice(0, 81)).toEqual(new Array(81).fill(null)); // before 04:00 nothing
+    expect(m.segments.slice(81)).toEqual([0.75, 0.25, 0.75, 1]); // 04:00 to 06:00 is segment 81
     expect(m.share).toBe(59.1); // 195 of 330 minutes since 05:00
     // 90d: ceil((E - from) / 86400) day-long segments (from is floored to the hour, so one more than 90);
     // the machine is in the last two: [05:00, 10:00) and the half hour after it
@@ -228,7 +229,7 @@ describe("/api/series: machines, state, points, stats", () => {
 
 describe("/api/series: cost", () => {
   /** Rows read by every statement of one request, from D1's own meta. */
-  async function rowsRead(range: string): Promise<number> {
+  async function rowsRead(range: string, extra = ""): Promise<number> {
     let total = 0;
     const wrap = (stmt: D1PreparedStatement): D1PreparedStatement =>
       new Proxy(stmt, {
@@ -251,17 +252,20 @@ describe("/api/series: cost", () => {
         return typeof v === "function" ? v.bind(target) : v;
       },
     });
-    const res = await getRaw(range, { DB: db as D1Database });
+    const res = await call(new Request(`https://simetric.test/api/series?range=${range}${extra}`, { headers: auth }), {
+      VIEW_PASSWORD: "p",
+      DB: db as D1Database,
+    });
     expect(res.status).toBe(200);
     return total;
   }
 
-  async function fiveMachines(days: number) {
+  async function fiveMachines(days: number, minuteDays = 7) {
     const hours = days * 24;
     const thisHour = Math.floor(E / 3600) * 3600;
     for (let i = 0; i < 5; i++) {
       const m = await addMachine(`m${i}`);
-      await fill(m.id, E - 7 * 86400, E);
+      await fill(m.id, E - minuteDays * 86400, E);
       await env.DB.prepare(
         `WITH RECURSIVE g(ts) AS (SELECT ?2 UNION ALL SELECT ts + 3600 FROM g WHERE ts + 3600 < ?3)
          INSERT INTO hourly (machine_id, ts, cpu_pct, cpu_cores, mem_used, mem_total, disk_used, disk_total, n, cpu_min, cpu_max, mem_min, mem_max, disk_min, disk_max)
@@ -272,21 +276,35 @@ describe("/api/series: cost", () => {
     }
   }
 
-  it("reads about as many rows as the range holds: 7d and 90d with five machines", async () => {
-    await fiveMachines(100);
-    const r7 = await rowsRead("7d");
-    const r90 = await rowsRead("90d");
-    console.log(`rows read, five machines: 7d ${r7}, 90d ${r90}`);
-    // 7d: every minute row of the week (5 x 10,080 = 50,400), counted twice by D1 because the ten-minute
-    // grouping sorts them. 90d: 2,160 hourly rows per machine and the minute rows after the last
-    // hourly row (3 hours here, also counted twice), never an older minute row.
-    expect(r7).toBeLessThan(2 * 5 * 10080 + 200);
-    expect(r90).toBeLessThan(5 * 2160 + 2 * 5 * 3 * 60 + 500);
+  it("reads few rows: 7d a few thousand at most, 24h under 20,000, the state alone under 50", async () => {
+    await fiveMachines(100, 8);
+    const r: Record<string, number> = {};
+    for (const q of ["1h", "24h", "7d", "90d", "all"]) {
+      r[q] = await rowsRead(q);
+      r[q + " state"] = await rowsRead(q, "&only=state");
+    }
+    console.log("rows read, five machines: " + JSON.stringify(r));
+    expect(r["7d"]).toBeLessThan(3000);
+    expect(r["24h"]).toBeLessThan(20000);
+    for (const q of ["1h", "24h", "7d", "90d", "all"]) expect(r[q + " state"], q).toBeLessThan(50);
+  });
+
+  it("only=state carries name, state, first and last, and none of the heavy fields", async () => {
+    await fiveMachines(100, 8);
+    for (const range of ["1h", "7d", "all"]) {
+      const res = await call(new Request(`https://simetric.test/api/series?range=${range}&only=state`, { headers: auth }), { VIEW_PASSWORD: "p" });
+      const body = (await res.json()) as Series;
+      expect(body.machines.length).toBe(5);
+      for (const m of body.machines) {
+        expect(Object.keys(m), range).toEqual(["name", "state", "first", "last"]);
+        expect(m.last, range).toMatchObject({ ts: E - 60 });
+      }
+    }
   });
 
   it("keeps every range near 1,500 points or fewer per machine", async () => {
     await fiveMachines(100);
-    for (const [range, max] of [["1h", 60], ["24h", 1440], ["7d", 1008], ["90d", 1100], ["all", 1500]] as const) {
+    for (const [range, max] of [["1h", 60], ["24h", 1440], ["7d", 170], ["90d", 1100], ["all", 1500]] as const) {
       const n = (await series(range)).machines[0]!.points.length;
       expect(n, range).toBeLessThanOrEqual(max);
       expect(n, range).toBeGreaterThan(50);

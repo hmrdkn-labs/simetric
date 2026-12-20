@@ -14,12 +14,11 @@ interface Plan {
   from: number; // inclusive start of the range
   step: number; // seconds per point
   averaged: boolean; // points carry minimum and maximum
-  unit: number; // seconds per stored row read: 60 (minute rows), 600 (minute rows in 10-minute buckets), 3600
-  hourly: boolean; // unit rows come from `hourly` (plus minute rows for hours it lacks)
+  hourly: boolean; // rows come from `hourly` (plus minute rows, per hour, for hours it lacks); else minute rows
   seg: number; // seconds per reporting segment
 }
 
-/** One bucket of `unit` seconds: how many minutes had a sample, and the meters in percent and bytes. */
+/** One stored row (a minute, or an hour): how many minutes had a sample, and the meters in percent and bytes. */
 interface Unit {
   machine_id: number;
   t: number;
@@ -65,8 +64,8 @@ const MACHINES_SQL = `
   LEFT JOIN samples s ON s.machine_id = m.id AND s.ts = (SELECT MAX(ts) FROM samples WHERE machine_id = m.id)
   ORDER BY m.name`;
 
-const unitColumns = (unit: number) => `
-  machine_id, (ts / ${unit}) * ${unit} AS t, COUNT(*) AS n,
+const HOUR_COLUMNS = `
+  machine_id, (ts / 3600) * 3600 AS t, COUNT(*) AS n,
   AVG(cpu_pct) AS cpu, MIN(cpu_pct) AS cpu_min, MAX(cpu_pct) AS cpu_max,
   AVG(mp) AS mem, MIN(mp) AS mem_min, MAX(mp) AS mem_max,
   AVG(dp) AS disk, MIN(dp) AS disk_min, MAX(dp) AS disk_max,
@@ -84,15 +83,14 @@ function minuteRows(afterHourly: boolean): string {
   return `SELECT ${PCT_COLUMNS} FROM machines m CROSS JOIN samples s ON s.machine_id = m.id AND s.ts >= ${lo} AND s.ts < ?2`;
 }
 
-/** Minute rows in [?1, ?2), in buckets of `unit` seconds (60: the rows themselves). */
-function minuteUnits(env: Env, unit: number, from: number, to: number, afterHourly = false): D1PreparedStatement {
-  const sql =
-    unit === 60
+/** Minute rows in [?1, ?2): the rows themselves, or (`byHour`) grouped by hour. */
+function minuteUnits(env: Env, byHour: boolean, from: number, to: number, afterHourly = false): D1PreparedStatement {
+  const sql = !byHour
       ? `SELECT machine_id, ts AS t, 1 AS n, cpu_pct AS cpu, cpu_pct AS cpu_min, cpu_pct AS cpu_max,
                 mp AS mem, mp AS mem_min, mp AS mem_max, dp AS disk, dp AS disk_min, dp AS disk_max,
                 mem_used AS mem_b, mem_used AS mem_bmax, disk_used AS disk_b, disk_used AS disk_bmax
          FROM (${minuteRows(afterHourly)})`
-      : `SELECT ${unitColumns(unit)} FROM (${minuteRows(afterHourly)}) GROUP BY machine_id, t`;
+      : `SELECT ${HOUR_COLUMNS} FROM (${minuteRows(afterHourly)}) GROUP BY machine_id, t`;
   return env.DB.prepare(sql).bind(from, to);
 }
 
@@ -115,36 +113,32 @@ const ceilTo = (t: number, step: number) => Math.ceil(t / step) * step;
 function fixedPlan(range: Exclude<Range, "all">, E: number): Plan {
   switch (range) {
     case "1h":
-      return { from: E - 3600, step: 60, averaged: false, unit: 60, hourly: false, seg: 60 };
+      return { from: E - 3600, step: 60, averaged: false, hourly: false, seg: 60 };
     case "24h":
-      return { from: E - 86400, step: 60, averaged: false, unit: 60, hourly: false, seg: 1200 };
+      return { from: E - 86400, step: 60, averaged: false, hourly: false, seg: 1200 };
     case "7d":
-      return { from: floorTo(E - 7 * 86400, 600), step: 600, averaged: true, unit: 600, hourly: false, seg: 7200 };
+      return { from: floorTo(E - 7 * 86400, 3600), step: 3600, averaged: true, hourly: true, seg: 7200 };
     case "90d":
-      return { from: floorTo(E - 90 * 86400, 3600), step: 7200, averaged: true, unit: 3600, hourly: true, seg: 86400 };
+      return { from: floorTo(E - 90 * 86400, 3600), step: 7200, averaged: true, hourly: true, seg: 86400 };
   }
 }
 
-/** `all`: the shape of 24h, 7d or 90d, whichever fits the span since the earliest first sample. */
+/** `all`: the shape of 24h, or else of 90d with a step that keeps it under MAX_POINTS. */
 function allPlan(E: number, first: number): Plan {
   const span = Math.max(0, E - first);
   const segFor = (from: number, unit: number) => Math.max(unit, ceilTo((E - from) / MAX_SEGMENTS, unit));
   if (span <= 25 * 3600) {
     const from = floorTo(first, 60);
-    return { from, step: 60, averaged: false, unit: 60, hourly: false, seg: segFor(from, 60) };
-  }
-  if (span <= 10 * 86400) {
-    const from = floorTo(first, 600);
-    return { from, step: 600, averaged: true, unit: 600, hourly: false, seg: segFor(from, 600) };
+    return { from, step: 60, averaged: false, hourly: false, seg: segFor(from, 60) };
   }
   const step = Math.max(1, Math.ceil(Math.ceil(span / 3600) / MAX_POINTS)) * 3600;
   const from = floorTo(first, step);
-  return { from, step, averaged: true, unit: 3600, hourly: true, seg: segFor(from, 3600) };
+  return { from, step, averaged: true, hourly: true, seg: segFor(from, 3600) };
 }
 
 function unitStatements(env: Env, p: Plan, E: number): D1PreparedStatement[] {
-  if (!p.hourly) return [minuteUnits(env, p.unit, p.from, E)];
-  return [hourlyUnits(env, p.from, E), minuteUnits(env, 3600, p.from, E, true)];
+  if (!p.hourly) return [minuteUnits(env, false, p.from, E)];
+  return [hourlyUnits(env, p.from, E), minuteUnits(env, true, p.from, E, true)];
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -167,8 +161,22 @@ function stateOf(m: MachineRow, now: number): string {
 /** Whole minutes in [lo, hi). */
 const minutesIn = (lo: number, hi: number) => (hi > lo ? Math.ceil((hi - lo) / 60) : 0);
 
+/** What the machine is now: name, state, first sample, newest minute row. */
+function machineHead(m: MachineRow, now: number) {
+  return {
+    name: m.name,
+    state: stateOf(m, now),
+    first: firstSample(m),
+    last:
+      m.ts === null
+        ? null
+        : { ts: m.ts, cpu_pct: m.cpu_pct, cpu_cores: m.cpu_cores, mem_used: m.mem_used, mem_total: m.mem_total, disk_used: m.disk_used, disk_total: m.disk_total },
+  };
+}
+
 function machineBody(m: MachineRow, units: Unit[], p: Plan, now: number, E: number) {
-  const first = firstSample(m);
+  const head = machineHead(m, now);
+  const first = head.first;
 
   // Points: weigh each unit by its minutes, so a bucket's average is the average of its samples.
   const points: number[][] = [];
@@ -239,13 +247,7 @@ function machineBody(m: MachineRow, units: Unit[], p: Plan, now: number, E: numb
   const counted = minutesIn(spanLo, spanHi);
 
   return {
-    name: m.name,
-    state: stateOf(m, now),
-    first,
-    last:
-      m.ts === null
-        ? null
-        : { ts: m.ts, cpu_pct: m.cpu_pct, cpu_cores: m.cpu_cores, mem_used: m.mem_used, mem_total: m.mem_total, disk_used: m.disk_used, disk_total: m.disk_total },
+    ...head,
     points,
     segments,
     share: counted === 0 ? null : round1((reported / counted) * 100),
@@ -254,8 +256,10 @@ function machineBody(m: MachineRow, units: Unit[], p: Plan, now: number, E: numb
 }
 
 export async function handleSeries(request: Request, env: Env): Promise<Response> {
-  const range = new URL(request.url).searchParams.get("range") ?? "";
+  const params = new URL(request.url).searchParams;
+  const range = params.get("range") ?? "";
   if (!(RANGES as readonly string[]).includes(range)) return text(400, "range must be one of 1h, 24h, 7d, 90d, all\n");
+  const stateOnly = params.get("only") === "state";
 
   const now = Math.floor(Date.now() / 1000);
   const E = floorTo(now, 60);
@@ -265,13 +269,13 @@ export async function handleSeries(request: Request, env: Env): Promise<Response
   let p: Plan;
   let unitResults: D1Result<Unit>[];
   if (range === "all") {
-    machines = (await env.DB.prepare(MACHINES_SQL).all<MachineRow>()).results;
+    machines = (await env.DB.batch<MachineRow>([env.DB.prepare(MACHINES_SQL)]))[0]!.results;
     const firsts = machines.map(firstSample).filter((t): t is number => t !== null);
     p = allPlan(E, firsts.length ? Math.min(...firsts) : E);
-    unitResults = await env.DB.batch<Unit>(unitStatements(env, p, E));
+    unitResults = stateOnly ? [] : await env.DB.batch<Unit>(unitStatements(env, p, E));
   } else {
     p = fixedPlan(range as Exclude<Range, "all">, E);
-    const [m, ...rest] = await env.DB.batch<MachineRow | Unit>([env.DB.prepare(MACHINES_SQL), ...unitStatements(env, p, E)]);
+    const [m, ...rest] = await env.DB.batch<MachineRow | Unit>([env.DB.prepare(MACHINES_SQL), ...(stateOnly ? [] : unitStatements(env, p, E))]);
     machines = m!.results as MachineRow[];
     unitResults = rest as D1Result<Unit>[];
   }
@@ -292,7 +296,7 @@ export async function handleSeries(request: Request, env: Env): Promise<Response
     step: p.step,
     averaged: p.averaged,
     seg: p.seg,
-    machines: machines.map((m) => machineBody(m, byMachine.get(m.id) ?? [], p, now, E)),
+    machines: machines.map((m) => (stateOnly ? machineHead(m, now) : machineBody(m, byMachine.get(m.id) ?? [], p, now, E))),
   };
   return new Response(JSON.stringify(body), {
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },

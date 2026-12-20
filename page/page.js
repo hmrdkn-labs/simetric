@@ -11,7 +11,10 @@
 
   var range = "24h";
   var route = { name: null };
-  var data = null;        // last good answer
+  var data = null;        // last good full answer, its machines' state kept current by state-only answers
+  var drawnNow = 0;       // `now` of the answer the charts were drawn from
+  var fullAt = 0;         // Date.now() when the last full answer arrived
+  var stateReq = 0;
   var failure = null;     // message of the last failed fetch
   var reqId = 0;
   var cursor = null;      // shared cursor of the machine view, a time in seconds
@@ -54,7 +57,7 @@
   function bytes(n) {
     var u = ["B", "KB", "MB", "GB", "TB"], i = 0;
     while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
-    return n.toFixed(i < 3 ? 0 : 1) + " " + u[i];
+    return n.toFixed(i < 3 ? 0 : 1) + "\u00a0" + u[i];
   }
   function pct(v) { return (v < 10 ? v.toFixed(1) : String(Math.round(v))) + "%"; }
   function pct1(v) { return v.toFixed(1) + "%"; }
@@ -120,6 +123,8 @@
       }).join(", ") + tail
     };
   }
+  // How long the charts may be older than the state: a full series every minute on 1h, then 10, 30.
+  var FULL_EVERY = { "1h": 60000, "24h": 600000, "7d": 1800000, "90d": 1800000, all: 1800000 };
   function renderSentence() {
     var s, level, dotCls = "";
     if (!data) {
@@ -556,7 +561,9 @@
       } else main.appendChild(machineView(m, data));
     } else main.appendChild(overview(data));
     footEl.textContent = "Times are in " + zoneName() + ". " +
-      (data ? "Updated " + hm(new Date(data.now * 1000)) + ", refreshes every minute while this tab is open. " : "") +
+      (data ? "Updated " + hm(new Date(data.now * 1000)) +
+        (hm(new Date(drawnNow * 1000)) !== hm(new Date(data.now * 1000)) ? " (charts drawn " + hm(new Date(drawnNow * 1000)) + ")" : "") +
+        ", refreshes every minute while this tab is open. " : "") +
       "Reporting means a sample arrived; simetric cannot tell off from asleep.";
     document.title = (route.name != null ? route.name + " · " : "") + "simetric";
     if (fk) {
@@ -570,25 +577,53 @@
     if (e && e.status) return e.status === 401 || e.status === 403 ? "not signed in, " + e.status : "server answered " + e.status;
     return "no connection";
   }
-  function load() {
-    var id = ++reqId, asked = range;
-    var p;
+  function ask(asked, only) {
     try {
-      p = window.SIMETRIC_SOURCE
-        ? Promise.resolve(window.SIMETRIC_SOURCE(asked))
-        : fetch("/api/series?range=" + asked, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+      return Promise.resolve(window.SIMETRIC_SOURCE
+        ? window.SIMETRIC_SOURCE(asked, only)
+        : fetch("/api/series?range=" + asked + (only ? "&only=" + only : ""), { credentials: "same-origin", cache: "no-store" }).then(function (r) {
             if (!r.ok) { var err = new Error("status"); err.status = r.status; throw err; }
             return r.json();
-          });
-    } catch (e) { p = Promise.reject(e); }
-    p.then(function (j) {
+          }));
+    } catch (e) { return Promise.reject(e); }
+  }
+  function load() {
+    var id = ++reqId, asked = range;
+    ask(asked).then(function (j) {
       if (id !== reqId) return;
-      data = j; failure = null;
+      data = j; drawnNow = j.now; fullAt = Date.now(); failure = null;
     }, function (e) {
       if (id !== reqId) return;
       failure = fail(e);
       if (window.console) console.warn("simetric: fetch failed", e);
     }).then(function () { if (id === reqId) render(); });
+  }
+  // The state of every machine, a few rows on the server. Charts stay as drawn.
+  function loadState() {
+    var id = reqId, sid = ++stateReq, asked = range;
+    ask(asked, "state").then(function (j) {
+      if (id !== reqId || sid !== stateReq) return;
+      var byName = {};
+      j.machines.forEach(function (m) { byName[m.name] = m; });
+      var same = data.range === asked && j.machines.length === data.machines.length &&
+        data.machines.every(function (m) { return byName[m.name]; });
+      if (!same) return load();
+      data.machines.forEach(function (m) {
+        var s = byName[m.name];
+        m.state = s.state; m.first = s.first; m.last = s.last;
+      });
+      data.now = j.now; failure = null;
+      render();
+    }, function (e) {
+      if (id !== reqId || sid !== stateReq) return;
+      failure = fail(e);
+      if (window.console) console.warn("simetric: fetch failed", e);
+      render();
+    });
+  }
+  function refresh() {
+    if (data && data.range === range && Date.now() - fullAt < FULL_EVERY[range] - 5000) loadState();
+    else load();
   }
 
   function onHash() {
@@ -607,8 +642,8 @@
     rt = setTimeout(render, 120);
   });
   window.addEventListener("hashchange", onHash);
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) load(); });
-  setInterval(function () { if (!document.hidden) load(); }, 60000);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) refresh(); });
+  setInterval(function () { if (!document.hidden) refresh(); }, 60000);
 
   width = window.innerWidth;
   parseHash();
