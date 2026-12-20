@@ -1,0 +1,160 @@
+#!/usr/bin/env node
+// bin/screenshots [--demo | --worker]
+// Writes docs/screenshots/{overview,machine}-{light,dark}-{1440,390}.png with headless Chrome.
+//   --demo    (default) the built demo page, file://site/demo/index.html, made-up data in the page
+//   --worker  the real Worker under `wrangler dev` on port 8791 over a local D1 seeded with the
+//             same five machines (needs /api/series); VIEW_PASSWORD comes from a git-ignored .dev.vars
+// Overview is on 24 hours, the machine view (web-1) on 7 days, so the min-max band shows.
+// Chrome: $CHROME or /Applications/Google Chrome.app; no dependency is added to the repo.
+import { spawn, spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const out = join(root, "docs", "screenshots");
+const worker = process.argv.includes("--worker");
+const PORT = 8791;
+const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const PASSWORD = "screenshots";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const children = [];
+const cleanups = [];
+function stopAll() {
+  for (const c of children) { try { c.kill("SIGTERM"); } catch { /* gone */ } }
+  for (const f of cleanups) { try { f(); } catch { /* gone */ } }
+}
+process.on("exit", stopAll);
+for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => process.exit(130));
+
+async function startWorker() {
+  const { seedRows } = createRequire(import.meta.url)(join(root, "page", "demo-data.js"));
+  const state = join(root, ".build", "screenshots-state");
+  rmSync(state, { recursive: true, force: true });
+  mkdirSync(join(root, ".build"), { recursive: true });
+  const vars = join(root, ".dev.vars");
+  const hadVars = existsSync(vars);
+  if (!hadVars) {
+    writeFileSync(vars, `VIEW_PASSWORD=${PASSWORD}\nACCESS_TEAM_DOMAIN=\nACCESS_AUD=\n`);
+    cleanups.push(() => rmSync(vars, { force: true }));
+  } else if (!/^VIEW_PASSWORD=/m.test(readFileSync(vars, "utf8"))) {
+    throw new Error(".dev.vars exists without VIEW_PASSWORD; add one (and empty ACCESS_TEAM_DOMAIN and ACCESS_AUD) or move it away");
+  }
+  const password = hadVars ? /^VIEW_PASSWORD=(.*)$/m.exec(readFileSync(vars, "utf8"))[1] : PASSWORD;
+
+  const now = Math.floor(Date.now() / 1000);
+  const rows = seedRows(now, 9);
+  const sql = [];
+  rows.forEach((m, i) => {
+    const hash = createHash("sha256").update("demo-" + m.name).digest("hex");
+    sql.push(`INSERT INTO machines (id, name, token_hash, created_at) VALUES (${i + 1}, '${m.name}', '${hash}', ${m.created_at});`);
+    for (let k = 0; k < m.samples.length; k += 400) {
+      const chunk = m.samples.slice(k, k + 400).map((s) => `(${i + 1},${s.join(",")})`).join(",");
+      sql.push(`INSERT INTO samples (machine_id, ts, cpu_pct, cpu_cores, mem_used, mem_total, disk_used, disk_total) VALUES ${chunk};`);
+    }
+  });
+  const file = join(root, ".build", "seed.sql");
+  writeFileSync(file, sql.join("\n") + "\n");
+
+  const wr = (args) => {
+    const r = spawnSync(join(root, "node_modules", ".bin", "wrangler"), [...args, "--persist-to", state], { cwd: root, encoding: "utf8" });
+    if (r.status !== 0) throw new Error(`wrangler ${args.join(" ")} failed:\n${r.stdout}${r.stderr}`);
+  };
+  if (existsSync(join(root, "migrations"))) wr(["d1", "migrations", "apply", "DB", "--local"]);
+  else wr(["d1", "execute", "DB", "--local", "--file", "schema.sql"]);
+  wr(["d1", "execute", "DB", "--local", "--file", file]);
+
+  const dev = spawn(join(root, "node_modules", ".bin", "wrangler"), ["dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", state],
+    { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  children.push(dev);
+  let log = "";
+  dev.stdout.on("data", (d) => (log += d));
+  dev.stderr.on("data", (d) => (log += d));
+  const auth = "Basic " + Buffer.from("x:" + password).toString("base64");
+  for (let i = 0; i < 120; i++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${PORT}/api/series?range=1h`, { headers: { authorization: auth } });
+      if (r.ok) return { url: `http://127.0.0.1:${PORT}/`, auth };
+      if (r.status === 404) throw new Error("the Worker has no /api/series yet");
+    } catch (e) { if (String(e).includes("no /api/series")) throw e; }
+    await sleep(500);
+  }
+  throw new Error("wrangler dev did not come up:\n" + log.slice(-2000));
+}
+
+// ---- Chrome over the DevTools protocol (Node's own WebSocket) ----
+async function launchChrome() {
+  const dir = mkdtempSync(join(tmpdir(), "simetric-chrome-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const port = 9300 + Math.floor(Math.random() * 500);
+  const c = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, "--no-first-run", "--hide-scrollbars", "--disable-gpu", "about:blank"],
+    { stdio: "ignore" });
+  children.push(c);
+  for (let i = 0; i < 100; i++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" });
+      if (r.ok) return (await r.json()).webSocketDebuggerUrl;
+    } catch { /* not yet */ }
+    await sleep(100);
+  }
+  throw new Error("Chrome did not start: " + CHROME);
+}
+function cdp(wsUrl) {
+  const ws = new WebSocket(wsUrl);
+  let id = 0;
+  const pending = new Map();
+  const ready = new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  ws.onmessage = (m) => {
+    const j = JSON.parse(m.data);
+    if (j.id && pending.has(j.id)) { const [res, rej] = pending.get(j.id); pending.delete(j.id); j.error ? rej(new Error(j.error.message)) : res(j.result); }
+  };
+  return { ready, send: (method, params = {}) => new Promise((res, rej) => { pending.set(++id, [res, rej]); ws.send(JSON.stringify({ id, method, params })); }), close: () => ws.close() };
+}
+
+const SHOTS = [
+  ["overview", "#/?r=24h", ".row .spark path"],
+  ["machine", "#/m/web-1?r=7d", ".chart path.line"],
+];
+async function main() {
+  const target = worker ? await startWorker() : { url: pathToFileURL(join(root, "site", "demo", "index.html")).href, auth: null };
+  const c = cdp(await launchChrome());
+  await c.ready;
+  await c.send("Page.enable");
+  await c.send("Runtime.enable");
+  if (target.auth) {
+    await c.send("Network.enable");
+    await c.send("Network.setExtraHTTPHeaders", { headers: { authorization: target.auth } });
+  }
+  mkdirSync(out, { recursive: true });
+  for (const [name, hash, ready] of SHOTS) {
+    for (const scheme of ["light", "dark"]) {
+      for (const [w, scale] of [[1440, 1], [390, 2]]) {
+        await c.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+        await c.send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: scale, mobile: w < 500 });
+        await c.send("Page.navigate", { url: "about:blank" });
+        await c.send("Page.navigate", { url: target.url + hash });
+        let ok = false;
+        for (let i = 0; i < 100 && !ok; i++) {
+          await sleep(100);
+          const r = await c.send("Runtime.evaluate", { expression: `!!document.querySelector(${JSON.stringify(ready)})`, returnByValue: true });
+          ok = r.result.value;
+        }
+        if (!ok) throw new Error(`${name} ${scheme} ${w}: page did not draw (${ready})`);
+        await sleep(300);
+        const m = await c.send("Page.getLayoutMetrics");
+        const height = Math.ceil(m.cssContentSize.height);
+        await c.send("Emulation.setDeviceMetricsOverride", { width: w, height, deviceScaleFactor: scale, mobile: w < 500 });
+        await sleep(200);
+        const shot = await c.send("Page.captureScreenshot", { format: "png" });
+        const file = join(out, `${name}-${scheme}-${w}.png`);
+        writeFileSync(file, Buffer.from(shot.data, "base64"));
+        console.log(file.replace(root + "/", ""), `${w}x${height}`);
+      }
+    }
+  }
+  c.close();
+}
+main().then(() => process.exit(0), (e) => { console.error(String(e.stack || e)); process.exit(1); });
