@@ -1,0 +1,174 @@
+#!/bin/sh
+# install: set up simetric-send for the current user. No sudo.
+#   install --url <url> --machine <name> [--token-stdin]
+#   install --remove [--purge]
+# Test hook: SIMETRIC_OS (linux or darwin) picks the branch.
+PATH="${PATH:+$PATH:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH
+umask 077
+
+usage() {
+	printf 'usage: %s --url <url> --machine <name> [--token-stdin]\n       %s --remove [--purge]\n' "$0" "$0" >&2
+	exit 2
+}
+die() {
+	printf 'install: %s\n' "$1" >&2
+	exit 1
+}
+
+url='' machine='' token_stdin='' remove='' purge=''
+while [ $# -gt 0 ]; do
+	case $1 in
+	--url) [ $# -ge 2 ] || usage; url=$2; shift 2 ;;
+	--machine) [ $# -ge 2 ] || usage; machine=$2; shift 2 ;;
+	--token-stdin) token_stdin=1; shift ;;
+	--remove) remove=1; shift ;;
+	--purge) purge=1; shift ;;
+	*) usage ;;
+	esac
+done
+[ -z "$purge" ] || [ -n "$remove" ] || die "--purge only goes with --remove"
+
+here=$(cd "$(dirname "$0")" && pwd)
+bin_dir="$HOME/.local/bin"
+bin="$bin_dir/simetric-send"
+conf_dir="$HOME/.config/simetric"
+cache="$HOME/.cache/simetric"
+os="${SIMETRIC_OS:-$(uname -s)}"
+label=com.simetric.send
+plist="$HOME/Library/LaunchAgents/$label.plist"
+uid=$(id -u)
+cron_line="* * * * * \"\$HOME/.local/bin/simetric-send\" >/dev/null 2>&1 # simetric"
+
+case $os in
+Linux | linux) kind=linux ;;
+Darwin | darwin) kind=darwin ;;
+*) die "unsupported system: $os" ;;
+esac
+
+# Test hook: SIMETRIC_NO_CRONTAB=1 acts as if there is no crontab command.
+have_crontab() { [ -z "${SIMETRIC_NO_CRONTAB:-}" ] && command -v crontab >/dev/null 2>&1; }
+
+# Crontab minus every simetric line, on stdout.
+cron_others() { crontab -l 2>/dev/null | grep -v '# simetric$'; }
+
+if [ -n "$remove" ]; then
+	if [ "$kind" = linux ]; then
+		if have_crontab; then
+			if crontab -l 2>/dev/null | grep -q '# simetric$'; then
+				others=$(cron_others)
+				if [ -n "$others" ]; then
+					printf '%s\n' "$others" | crontab - || die "could not rewrite the crontab"
+				else
+					crontab -r 2>/dev/null || printf '' | crontab -
+				fi
+			fi
+		else
+			printf 'install: no crontab command; no cron line to remove\n' >&2
+		fi
+	else
+		launchctl bootout "gui/$uid/$label" >/dev/null 2>&1
+		rm -f "$plist"
+	fi
+	rm -f "$bin"
+	rm -rf "$cache"
+	[ -z "$purge" ] || rm -rf "$conf_dir"
+	printf 'removed simetric-send%s\n' "${purge:+ and its config}"
+	exit 0
+fi
+
+[ -n "$url" ] || usage
+[ -n "$machine" ] || usage
+url=${url%/}
+case $url in
+http://* | https://*) ;;
+*) die "--url must start with http:// or https://" ;;
+esac
+case $url in
+*[!A-Za-z0-9._~:/-]*) die "--url has characters that do not belong in a base address" ;;
+esac
+case $machine in
+'' | *[!a-z0-9-]* | -*) die "--machine must be lowercase letters, digits and hyphens" ;;
+esac
+[ -f "$here/simetric-send" ] || die "simetric-send not found next to this installer ($here)"
+
+if [ "$kind" = linux ]; then
+	have_crontab ||
+		die "no crontab command on this machine; install cron (for example 'apt install cron') and run this again. Nothing was changed."
+else
+	command -v launchctl >/dev/null 2>&1 || die "no launchctl command; is this a Mac? Nothing was changed."
+fi
+
+# Token first, so a bad token leaves nothing half-installed.
+mkdir -p "$conf_dir" "$bin_dir" "$cache"
+chmod 700 "$conf_dir" "$cache"
+if [ -n "$token_stdin" ]; then
+	IFS= read -r token || [ -n "$token" ]
+	[ -n "$token" ] || die "no token on stdin"
+	case $token in
+	*[!A-Za-z0-9_.~-]*) die "that does not look like a token" ;;
+	esac
+	printf '%s\n' "$token" >"$conf_dir/token.tmp" && chmod 600 "$conf_dir/token.tmp" &&
+		mv "$conf_dir/token.tmp" "$conf_dir/token"
+else
+	[ -f "$conf_dir/token" ] || die "no token file at $conf_dir/token; pass --token-stdin or create it (mode 600)"
+	if [ -n "$(find -L "$conf_dir/token" \( -perm -040 -o -perm -020 -o -perm -010 -o -perm -004 -o -perm -002 -o -perm -001 \) -print)" ]; then
+		die "$conf_dir/token must be mode 600"
+	fi
+fi
+
+printf 'url=%s\nmachine=%s\n' "$url" "$machine" >"$conf_dir/config"
+cp "$here/simetric-send" "$bin_dir/simetric-send.tmp" && chmod 755 "$bin_dir/simetric-send.tmp" &&
+	mv "$bin_dir/simetric-send.tmp" "$bin"
+
+if [ "$kind" = linux ]; then
+	current=$(crontab -l 2>/dev/null)
+	wanted=$(
+		cron_others
+		printf '%s\n' "$cron_line"
+	)
+	if [ "$current" != "$wanted" ]; then
+		printf '%s\n' "$wanted" | crontab - || die "could not write the crontab"
+	fi
+else
+	mkdir -p "$HOME/Library/LaunchAgents"
+	cat >"$plist.tmp" <<ENDPLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>$label</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>$bin</string>
+	</array>
+	<key>StartInterval</key>
+	<integer>60</integer>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>/dev/null</string>
+	<key>StandardErrorPath</key>
+	<string>/dev/null</string>
+</dict>
+</plist>
+ENDPLIST
+	mv "$plist.tmp" "$plist"
+	chmod 644 "$plist"
+	if ! launchctl print "gui/$uid" >/dev/null 2>&1; then
+		printf 'install: no graphical login session for this user (an ssh login to a Mac nobody is logged in to).\n' >&2
+		printf 'The files are in place. When you are logged in at the Mac, run:\n  launchctl bootstrap gui/%s %s\n' "$uid" "$plist" >&2
+		exit 1
+	fi
+	launchctl bootout "gui/$uid/$label" >/dev/null 2>&1
+	launchctl bootstrap "gui/$uid" "$plist" || die "launchctl bootstrap failed"
+fi
+
+# Run once so the person installing sees it work.
+if out=$(SIMETRIC_VERBOSE=1 "$bin" 2>&1); then
+	printf 'installed for %s. %s\n' "$machine" "$out"
+else
+	printf 'installed for %s, but the first sample was not accepted: %s\n' "$machine" "$out" >&2
+	exit 1
+fi

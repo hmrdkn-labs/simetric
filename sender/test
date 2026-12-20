@@ -1,0 +1,443 @@
+#!/bin/sh
+# Tests for simetric-send and install. Prints one line per case; exits non-zero on any failure.
+# SIMETRIC_TEST_SENDER and SIMETRIC_TEST_INSTALLER point at other copies (used to show the
+# checks failing against a deliberately broken sender).
+here=$(cd "$(dirname "$0")" && pwd)
+sender=${SIMETRIC_TEST_SENDER:-$here/simetric-send}
+installer=${SIMETRIC_TEST_INSTALLER:-$here/install}
+data=$here/testdata
+T=$(mktemp -d "${TMPDIR:-/tmp}/simetric-test.XXXXXX") || exit 1
+trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/bin" "$T/rec"
+fails=0
+n=0
+
+ok() { printf 'ok   %s\n' "$1"; }
+bad() {
+	printf 'FAIL %s\n' "$1"
+	[ -z "${2:-}" ] || printf '       %s\n' "$2"
+	fails=$((fails + 1))
+}
+# expect NAME EXPECTED ACTUAL
+expect() {
+	if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected: $2 / got: $3"; fi
+}
+# truth NAME CMD... : passes when the command succeeds
+truth() {
+	name=$1
+	shift
+	if "$@"; then ok "$name"; else bad "$name"; fi
+}
+
+# --- fakes ---------------------------------------------------------------------------------
+fake() { # fake NAME : body on stdin
+	cat >"$T/bin/$1"
+	chmod +x "$T/bin/$1"
+}
+mkfakes() {
+	fake df <<ENDN
+#!/bin/sh
+case \$* in
+*/System/Volumes/Data*) cat "$data/df.darwin" ;;
+*) cat "$data/df.linux" ;;
+esac
+ENDN
+	fake sleep <<ENDN
+#!/bin/sh
+echo slept >>"$T/rec/sleep.log"
+[ -z "\$FAKE_SLEEP_SWAP" ] || cp "\$FAKE_SLEEP_SWAP" "\$SIMETRIC_PROC/stat"
+ENDN
+	fake curl <<ENDN
+#!/bin/sh
+echo "\$@" >"$T/rec/curl.args"
+cat >"$T/rec/curl.stdin"
+case \${FAKE_CURL:-ok} in
+ok) printf 204 ;;
+unauthorized) printf 401 ;;
+hang)
+	t=15
+	prev=
+	for a in "\$@"; do
+		[ "\$prev" = --max-time ] && t=\$a
+		prev=\$a
+	done
+	/bin/sleep "\$t"
+	echo "curl: (28) Operation timed out" >&2
+	exit 28
+	;;
+esac
+ENDN
+	fake wget <<ENDN
+#!/bin/sh
+if [ "\$1" = --help ]; then
+	[ "\${FAKE_WGET_HELP:-gnu}" = gnu ] && echo "      --config=FILE  specify config file to use"
+	exit 0
+fi
+echo "\$@" >"$T/rec/wget.args"
+for a in "\$@"; do
+	case \$a in --config=*) cp "\${a#--config=}" "$T/rec/wget.conf" ;; esac
+done
+echo "  HTTP/1.1 204 No Content" >&2
+ENDN
+	fake sysctl <<ENDN
+#!/bin/sh
+case \$* in
+*hw.ncpu*) echo 8 ;;
+*hw.memsize*) echo 17179869184 ;;
+*) exit 1 ;;
+esac
+ENDN
+	fake vm_stat <<ENDN
+#!/bin/sh
+cat "$data/vm_stat.darwin"
+ENDN
+	fake top <<ENDN
+#!/bin/sh
+# 'top -l 1' shows only the since-boot sample, as the real one does
+case "\$*" in
+*"-l 1 "*) sed -n 1,6p "$data/top.darwin" ;;
+*) cat "$data/top.darwin" ;;
+esac
+ENDN
+	fake crontab <<ENDN
+#!/bin/sh
+store="$T/crontab.store"
+case \$1 in
+-l) [ -f "\$store" ] || { echo "no crontab" >&2; exit 1; }; cat "\$store" ;;
+-r) rm -f "\$store" ;;
+-) cat >"\$store" ;;
+esac
+ENDN
+	fake launchctl <<ENDN
+#!/bin/sh
+echo "\$@" >>"$T/rec/launchctl.log"
+[ "\$1" = print ] && [ "\${FAKE_GUI:-1}" = 0 ] && exit 1
+exit 0
+ENDN
+}
+mkfakes
+
+# --- helpers -------------------------------------------------------------------------------
+newhome() { # sets H to a fresh home with config and a mode-600 token
+	n=$((n + 1))
+	H=$T/home$n
+	mkdir -p "$H/.config/simetric" "$H/.cache/simetric"
+	printf 'url=https://example.test\nmachine=testbox\n' >"$H/.config/simetric/config"
+	printf 'test-token\n' >"$H/.config/simetric/token"
+	chmod 600 "$H/.config/simetric/token"
+	rm -f "$T/rec/"* "$T/crontab.store"
+	proc=$T/proc$n
+	mkdir -p "$proc"
+	cp "$data/proc/meminfo" "$proc/meminfo"
+	cp "$data/proc/stat.a" "$proc/stat"
+}
+setstate() { printf '%s %s %s\n' "$1" "$2" "$3" >"$H/.cache/simetric/cpu-state"; }
+dry() { # dry SHELL [env...] : runs the sender in dry-run mode, body in $T/out
+	s=$1
+	shift
+	case $s in
+	busybox)
+		env HOME="$H" PATH="$T/bin:$PATH" SIMETRIC_OS=linux SIMETRIC_PROC="$proc" SIMETRIC_DRY_RUN=1 "$@" \
+			busybox sh "$sender" >"$T/out" 2>"$T/err"
+		;;
+	*)
+		env HOME="$H" PATH="$T/bin:$PATH" SIMETRIC_OS=linux SIMETRIC_PROC="$proc" SIMETRIC_DRY_RUN=1 "$@" \
+			"$(command -v "$s")" "$sender" >"$T/out" 2>"$T/err"
+		;;
+	esac
+	rc=$?
+}
+live() { # live [env...] : the sender for real (fake curl), under /bin/sh
+	env HOME="$H" PATH="$T/bin:$PATH" SIMETRIC_OS=linux SIMETRIC_PROC="$proc" "$@" \
+		/bin/sh "$sender" >"$T/out" 2>"$T/err"
+	rc=$?
+}
+
+# --- syntax and lint -----------------------------------------------------------------------
+for f in "$sender" "$installer" "$here/test"; do
+	if sh -n "$f" 2>"$T/err"; then ok "sh -n $(basename "$f")"; else bad "sh -n $(basename "$f")" "$(cat "$T/err")"; fi
+done
+if command -v shellcheck >/dev/null 2>&1; then
+	for f in "$sender" "$installer" "$here/test"; do
+		if shellcheck "$f" >"$T/err" 2>&1; then ok "shellcheck $(basename "$f")"; else bad "shellcheck $(basename "$f")" "$(head -n 5 "$T/err")"; fi
+	done
+else
+	printf 'skip shellcheck (not installed)\n'
+fi
+sudo_hits=$(grep -n -w sudo "$sender" "$installer" | grep -v '^[^:]*:[0-9]*:[[:space:]]*#')
+if [ -z "$sudo_hits" ]; then ok "no sudo in sender or installer"; else bad "no sudo in sender or installer" "$sudo_hits"; fi
+
+# --- Linux numbers, under every shell we have ---------------------------------------------
+shells='/bin/sh'
+command -v dash >/dev/null 2>&1 && shells="$shells dash"
+command -v busybox >/dev/null 2>&1 && shells="$shells busybox"
+want25='{"cpu_pct":25.0,"cpu_cores":4,"mem_used":12582912000,"mem_total":16777216000,"disk_used":40960000000,"disk_total":92160000000}'
+for sh_ in $shells; do
+	label=$(basename "$sh_")
+
+	newhome # no state: two readings a second apart (the fake sleep swaps in the second state)
+	dry "$sh_" FAKE_SLEEP_SWAP="$data/proc/stat.b"
+	expect "[$label] first run without state: 25.0% and exact body" "$want25" "$(cat "$T/out")"
+	truth "[$label] first run without state: slept once" test "$(wc -l <"$T/rec/sleep.log")" -eq 1
+	truth "[$label] state file written" test -s "$H/.cache/simetric/cpu-state"
+
+	newhome # fresh state: one reading, no sleep
+	cp "$data/proc/stat.b" "$proc/stat"
+	setstate 1500 10000 "$(date +%s)"
+	dry "$sh_"
+	expect "[$label] state from the last run: 25.0%" "$want25" "$(cat "$T/out")"
+	truth "[$label] state from the last run: no sleep" test ! -e "$T/rec/sleep.log"
+	dry "$sh_"
+	expect "[$label] state is updated: same counters give 0.0%" \
+		'{"cpu_pct":0.0,"cpu_cores":4,"mem_used":12582912000,"mem_total":16777216000,"disk_used":40960000000,"disk_total":92160000000}' \
+		"$(cat "$T/out")"
+
+	newhome # state older than ten minutes
+	setstate 1500 10000 "$(($(date +%s) - 700))"
+	cp "$data/proc/stat.b" "$proc/stat"
+	dry "$sh_" FAKE_SLEEP_SWAP="$data/proc/stat.b"
+	truth "[$label] state older than ten minutes: two readings" test -e "$T/rec/sleep.log"
+
+	newhome # counters gone backwards (reboot)
+	setstate 1600 10400 "$(date +%s)"
+	cp "$data/proc/stat.back" "$proc/stat"
+	dry "$sh_" FAKE_SLEEP_SWAP="$data/proc/stat.a"
+	truth "[$label] counters went backwards: two readings" test -e "$T/rec/sleep.log"
+	expect "[$label] counters went backwards: 15.0% from the two readings" \
+		'{"cpu_pct":15.0,"cpu_cores":4,"mem_used":12582912000,"mem_total":16777216000,"disk_used":40960000000,"disk_total":92160000000}' \
+		"$(cat "$T/out")"
+
+	newhome # 0% and 100%
+	setstate 1500 10000 "$(date +%s)"
+	cp "$data/proc/stat.zero" "$proc/stat"
+	dry "$sh_"
+	expect "[$label] 0%" '0.0' "$(sed -n 's/.*"cpu_pct":\([0-9.]*\).*/\1/p' "$T/out")"
+	newhome
+	setstate 1500 10000 "$(date +%s)"
+	cp "$data/proc/stat.full" "$proc/stat"
+	dry "$sh_"
+	expect "[$label] 100%" '100.0' "$(sed -n 's/.*"cpu_pct":\([0-9.]*\).*/\1/p' "$T/out")"
+done
+
+# --- token and config ----------------------------------------------------------------------
+for mode in 640 644 604 660; do
+	newhome
+	chmod $mode "$H/.config/simetric/token"
+	dry /bin/sh
+	if [ "$rc" -ne 0 ] && [ ! -s "$T/out" ] && grep -q 'token' "$T/err"; then
+		ok "token file mode $mode is refused"
+	else bad "token file mode $mode is refused" "rc=$rc out=$(cat "$T/out")"; fi
+done
+newhome
+chmod 600 "$H/.config/simetric/token"
+dry /bin/sh FAKE_SLEEP_SWAP="$data/proc/stat.b"
+expect "token file mode 600 is accepted" 0 "$rc"
+newhome
+chmod 400 "$H/.config/simetric/token"
+dry /bin/sh FAKE_SLEEP_SWAP="$data/proc/stat.b"
+expect "token file mode 400 is accepted" 0 "$rc"
+newhome
+rm "$H/.config/simetric/token"
+dry /bin/sh
+truth "missing token file is refused" test "$rc" -ne 0
+for key in url machine; do
+	newhome
+	sed "/^$key=/d" "$H/.config/simetric/config" >"$T/cfg" && cp "$T/cfg" "$H/.config/simetric/config"
+	dry /bin/sh
+	if [ "$rc" -ne 0 ] && grep -q "$key" "$T/err"; then ok "config without $key= is refused"; else bad "config without $key= is refused" "rc=$rc $(cat "$T/err")"; fi
+done
+newhome
+rm "$H/.config/simetric/config"
+dry /bin/sh
+truth "missing config is refused" test "$rc" -ne 0
+truth "a refusal leaves a line in last-error" test -s "$H/.cache/simetric/last-error"
+truth "last-error never holds the token" test -z "$(grep test-token "$H/.cache/simetric/last-error")"
+
+# --- the request ---------------------------------------------------------------------------
+newhome
+cp "$data/proc/stat.b" "$proc/stat"
+setstate 1500 10000 "$(date +%s)"
+live
+expect "curl path: exit 0 and silent" "0:" "$rc:$(cat "$T/out" "$T/err")"
+args=$(cat "$T/rec/curl.args")
+stdin=$(cat "$T/rec/curl.stdin")
+case $args in *test-token*) bad "curl path: token not in arguments" "$args" ;; *) ok "curl path: token not in arguments" ;; esac
+case $args in *--max-time\ 15*) ok "curl path: --max-time 15" ;; *) bad "curl path: --max-time 15" "$args" ;; esac
+case $args in *-K\ -*) ok "curl path: settings read from stdin" ;; *) bad "curl path: settings read from stdin" "$args" ;; esac
+case $stdin in *'url = "https://example.test/v1/samples"'*) ok "curl path: URL" ;; *) bad "curl path: URL" "$stdin" ;; esac
+case $stdin in *'request = "POST"'*) ok "curl path: method POST" ;; *) bad "curl path: method POST" "$stdin" ;; esac
+case $stdin in *'header = "Authorization: Bearer test-token"'*) ok "curl path: bearer header" ;; *) bad "curl path: bearer header" "$stdin" ;; esac
+case $stdin in *'header = "Content-Type: application/json"'*) ok "curl path: content type" ;; *) bad "curl path: content type" "$stdin" ;; esac
+case $stdin in *'data = "{\"cpu_pct\":25.0,\"cpu_cores\":4,\"mem_used\":12582912000,\"mem_total\":16777216000,\"disk_used\":40960000000,\"disk_total\":92160000000}"'*) ok "curl path: body" ;; *) bad "curl path: body" "$stdin" ;; esac
+truth "success removes last-error" test ! -e "$H/.cache/simetric/last-error"
+
+newhome
+cp "$data/proc/stat.b" "$proc/stat"
+setstate 1500 10000 "$(date +%s)"
+live FAKE_CURL=unauthorized
+if [ "$rc" -ne 0 ] && grep -q 'HTTP 401' "$H/.cache/simetric/last-error" && ! grep -q test-token "$H/.cache/simetric/last-error"; then
+	ok "HTTP 401: non-zero exit, status in last-error, no token there"
+else bad "HTTP 401: non-zero exit, status in last-error, no token there" "rc=$rc $(cat "$H/.cache/simetric/last-error" 2>&1)"; fi
+live
+truth "next success removes last-error" test ! -e "$H/.cache/simetric/last-error"
+
+for flavour in gnu busybox; do
+	newhome
+	cp "$data/proc/stat.b" "$proc/stat"
+	setstate 1500 10000 "$(date +%s)"
+	live SIMETRIC_NO_CURL=1 FAKE_WGET_HELP=$flavour
+	expect "wget path ($flavour): exit 0 and silent" "0:" "$rc:$(cat "$T/out" "$T/err")"
+	args=$(cat "$T/rec/wget.args")
+	case $args in *'https://example.test/v1/samples'*) ok "wget path ($flavour): URL" ;; *) bad "wget path ($flavour): URL" "$args" ;; esac
+	case $args in *'--post-data={"cpu_pct":25.0,"cpu_cores":4,'*) ok "wget path ($flavour): POST body" ;; *) bad "wget path ($flavour): POST body" "$args" ;; esac
+	case $args in *'Content-Type: application/json'*) ok "wget path ($flavour): content type" ;; *) bad "wget path ($flavour): content type" "$args" ;; esac
+	if [ "$flavour" = gnu ]; then
+		case $args in *test-token*) bad "wget path (gnu): token not in arguments" "$args" ;; *) ok "wget path (gnu): token not in arguments" ;; esac
+		truth "wget path (gnu): token reached wget through its config file" grep -q 'header = Authorization: Bearer test-token' "$T/rec/wget.conf"
+		truth "wget path (gnu): config file removed afterwards" test ! -e "$H/.cache/simetric/wget-conf"
+	else
+		case $args in *'Authorization: Bearer test-token'*) ok "wget path (busybox): bearer header (token is in argv here)" ;; *) bad "wget path (busybox): bearer header" "$args" ;; esac
+	fi
+done
+
+newhome
+cp "$data/proc/stat.b" "$proc/stat"
+setstate 1500 10000 "$(date +%s)"
+start=$(date +%s)
+live FAKE_CURL=hang
+elapsed=$(($(date +%s) - start))
+if [ "$rc" -ne 0 ] && [ "$elapsed" -lt 20 ] && grep -q 'curl exit 28' "$H/.cache/simetric/last-error"; then
+	ok "endpoint that never answers: gave up after ${elapsed}s (limit 20), error recorded"
+else bad "endpoint that never answers" "rc=$rc elapsed=${elapsed}s $(cat "$H/.cache/simetric/last-error" 2>&1)"; fi
+
+# --- macOS numbers from recorded tool output -----------------------------------------------
+newhome
+env HOME="$H" PATH="$T/bin:$PATH" SIMETRIC_OS=darwin SIMETRIC_DRY_RUN=1 /bin/sh "$sender" >"$T/out" 2>"$T/err"
+expect "macOS parsing from recorded top, vm_stat, sysctl, df" \
+	'{"cpu_pct":7.0,"cpu_cores":8,"mem_used":18841600,"mem_total":17179869184,"disk_used":614400000,"disk_total":1024000000}' \
+	"$(cat "$T/out")"
+if [ "$(uname -s)" = Darwin ]; then
+	newhome
+	env HOME="$H" SIMETRIC_DRY_RUN=1 /bin/sh "$sender" >"$T/out" 2>"$T/err"
+	body=$(cat "$T/out")
+	g() { printf '%s' "$body" | sed -n "s/.*\"$1\":\([0-9.]*\).*/\1/p"; }
+	if awk -v p="$(g cpu_pct)" -v c="$(g cpu_cores)" -v mu="$(g mem_used)" -v mt="$(g mem_total)" -v du="$(g disk_used)" -v dt="$(g disk_total)" \
+		'BEGIN{exit !(p>=0 && p<=100 && c>=1 && mt>0 && mu<=mt && dt>0 && du<=dt && du>=0 && mu>=0)}'; then
+		ok "real macOS dry run is sane: $body"
+	else bad "real macOS dry run is sane" "$body $(cat "$T/err")"; fi
+fi
+
+# --- the installer -------------------------------------------------------------------------
+instenv() { # instenv KIND ARGS... : run a copy of sender/ alone, in the current $H
+	kind=$1
+	shift
+	env HOME="$H" PATH="$T/bin:$PATH" SIMETRIC_OS="$kind" SIMETRIC_PROC="$proc" "$@"
+}
+mkcopy() {
+	rm -rf "$T/copy"
+	mkdir "$T/copy"
+	cp "$installer" "$T/copy/install"
+	cp "$sender" "$T/copy/simetric-send"
+}
+cronline="* * * * * \"\$HOME/.local/bin/simetric-send\" >/dev/null 2>&1 # simetric"
+
+newhome
+mkcopy
+printf 'MAILTO=me@example.test\n0 3 * * * /usr/bin/backup\n' >"$T/crontab.store"
+cp "$data/proc/stat.b" "$proc/stat"
+instenv linux /bin/sh "$T/copy/install" --url https://example.test/ --machine testbox --token-stdin <<ENDN >"$T/out" 2>"$T/err"
+test-token
+ENDN
+rc=$?
+expect "linux install: exit 0" 0 "$rc"
+case $(cat "$T/out") in *'HTTP 204'*) ok "linux install: prints the HTTP status of the first sample" ;; *) bad "linux install: prints the HTTP status" "$(cat "$T/out" "$T/err")" ;; esac
+expect "linux install: one simetric cron line" 1 "$(grep -c '# simetric$' "$T/crontab.store")"
+expect "linux install: the contract's cron line" "$cronline" "$(grep '# simetric$' "$T/crontab.store")"
+truth "linux install: other cron lines kept" grep -q '^0 3 \* \* \* /usr/bin/backup$' "$T/crontab.store"
+truth "linux install: MAILTO line kept" grep -q '^MAILTO=me@example.test$' "$T/crontab.store"
+truth "linux install: script is executable" test -x "$H/.local/bin/simetric-send"
+expect "linux install: config" 'url=https://example.test
+machine=testbox' "$(cat "$H/.config/simetric/config")"
+expect "linux install: token written" test-token "$(cat "$H/.config/simetric/token")"
+truth "linux install: token file mode 600" test -n "$(find "$H/.config/simetric/token" -perm 600 -print)"
+cp "$T/crontab.store" "$T/crontab.first"
+instenv linux /bin/sh "$T/copy/install" --url https://example.test --machine testbox >"$T/out" 2>"$T/err"
+rc=$?
+expect "linux install again (token already there): exit 0" 0 "$rc"
+truth "linux install again: crontab unchanged" cmp -s "$T/crontab.first" "$T/crontab.store"
+expect "linux install again: still one simetric line" 1 "$(grep -c '# simetric$' "$T/crontab.store")"
+instenv linux /bin/sh "$T/copy/install" --remove >"$T/out" 2>"$T/err"
+rc=$?
+expect "linux remove: exit 0" 0 "$rc"
+expect "linux remove: crontab is back to the other lines" 'MAILTO=me@example.test
+0 3 * * * /usr/bin/backup' "$(cat "$T/crontab.store")"
+truth "linux remove: script gone" test ! -e "$H/.local/bin/simetric-send"
+truth "linux remove: cache gone" test ! -e "$H/.cache/simetric"
+truth "linux remove: config kept" test -f "$H/.config/simetric/config"
+instenv linux /bin/sh "$T/copy/install" --remove --purge >"$T/out" 2>"$T/err"
+truth "linux remove --purge: config gone" test ! -e "$H/.config/simetric"
+
+newhome # a crontab with nothing else in it
+mkcopy
+cp "$data/proc/stat.b" "$proc/stat"
+printf 'test-token\n' | instenv linux /bin/sh "$T/copy/install" --url https://example.test --machine testbox --token-stdin >/dev/null 2>&1
+instenv linux /bin/sh "$T/copy/install" --remove >/dev/null 2>&1
+truth "linux remove: an otherwise empty crontab has no simetric line left" sh -c "! grep -q simetric '$T/crontab.store' 2>/dev/null"
+
+newhome # no crontab command
+mkcopy
+env HOME="$H" PATH="$T/bin:$PATH" SIMETRIC_NO_CRONTAB=1 SIMETRIC_OS=linux /bin/sh "$T/copy/install" --url https://example.test --machine testbox --token-stdin <<ENDN >"$T/out" 2>"$T/err"
+test-token
+ENDN
+rc=$?
+if [ "$rc" -ne 0 ] && grep -q crontab "$T/err" && [ ! -e "$H/.local/bin/simetric-send" ] && [ ! -e "$T/crontab.store" ]; then
+	ok "linux install without crontab: says so, exits non-zero, installs nothing"
+else bad "linux install without crontab" "rc=$rc $(cat "$T/err")"; fi
+
+newhome # macOS branch
+mkcopy
+uid=$(id -u)
+instenv darwin /bin/sh "$T/copy/install" --url https://example.test --machine testbox --token-stdin <<ENDN >"$T/out" 2>"$T/err"
+test-token
+ENDN
+rc=$?
+plist=$H/Library/LaunchAgents/com.simetric.send.plist
+expect "macOS install: exit 0" 0 "$rc"
+case $(cat "$T/out") in *'HTTP 204'*) ok "macOS install: prints the HTTP status of the first sample" ;; *) bad "macOS install: prints the HTTP status" "$(cat "$T/out" "$T/err")" ;; esac
+truth "macOS install: plist label" grep -q '<string>com.simetric.send</string>' "$plist"
+truth "macOS install: plist uses the absolute script path" grep -q "<string>$H/.local/bin/simetric-send</string>" "$plist"
+truth "macOS install: plist StartInterval 60" grep -q -A1 '<key>StartInterval</key>' "$plist"
+expect "macOS install: StartInterval is 60" '<integer>60</integer>' "$(grep -A1 '<key>StartInterval</key>' "$plist" | tail -n 1 | tr -d '\t ')"
+truth "macOS install: RunAtLoad true" grep -q -A1 '<key>RunAtLoad</key>' "$plist"
+truth "macOS install: output to /dev/null" test "$(grep -c '<string>/dev/null</string>' "$plist")" -eq 2
+truth "macOS install: no \$HOME left in the plist" test -z "$(grep 'HOME' "$plist")"
+truth "macOS install: bootout then bootstrap gui/uid" sh -c "grep -q '^bootout gui/$uid/com.simetric.send' '$T/rec/launchctl.log' && grep -q '^bootstrap gui/$uid $plist' '$T/rec/launchctl.log'"
+cp "$plist" "$T/plist.first"
+instenv darwin /bin/sh "$T/copy/install" --url https://example.test --machine testbox >"$T/out" 2>"$T/err"
+rc=$?
+expect "macOS install again: exit 0" 0 "$rc"
+truth "macOS install again: plist unchanged" cmp -s "$T/plist.first" "$plist"
+expect "macOS install again: one agent file" 1 "$(find "$H/Library/LaunchAgents" -type f | wc -l | tr -d ' ')"
+instenv darwin /bin/sh "$T/copy/install" --remove >"$T/out" 2>"$T/err"
+rc=$?
+expect "macOS remove: exit 0" 0 "$rc"
+truth "macOS remove: plist gone" test ! -e "$plist"
+truth "macOS remove: script gone" test ! -e "$H/.local/bin/simetric-send"
+truth "macOS remove: launchctl told to bootout" grep -q "^bootout gui/$uid/com.simetric.send" "$T/rec/launchctl.log"
+
+newhome # macOS with nobody logged in
+mkcopy
+instenv darwin env FAKE_GUI=0 /bin/sh "$T/copy/install" --url https://example.test --machine testbox --token-stdin <<ENDN >"$T/out" 2>"$T/err"
+test-token
+ENDN
+rc=$?
+if [ "$rc" -ne 0 ] && grep -q "launchctl bootstrap gui/$uid" "$T/err"; then
+	ok "macOS install without a GUI session: says what to run later, exits non-zero"
+else bad "macOS install without a GUI session" "rc=$rc $(cat "$T/err")"; fi
+
+if [ "$fails" -eq 0 ]; then
+	printf 'sender: all cases passed\n'
+	exit 0
+fi
+printf 'sender: %s case(s) failed\n' "$fails"
+exit 1
