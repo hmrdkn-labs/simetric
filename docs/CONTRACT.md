@@ -217,3 +217,20 @@ Parts, in this order: `types test page sender secrets site docs`.
 - `site`: every `src`, `href` (stylesheets, scripts, images, fonts, icons), `url(…)`, `@import`,
   `fetch(` and `<form action>` in `site/**` is relative; only plain `<a href>` links may leave.
 - `docs` reads the rule tables under both `## 7.` and `### 9.5`.
+
+## Rows read (added after the data brief measured them)
+
+D1's free plan allows 5 million rows read a day, and a failed read refuses samples too. A page
+left open must stay far below that, so:
+
+- `7d` is drawn from `hourly` like `90d` (`step` 3600, `averaged` true, `from` = E − 604800
+  floored to 3600, `seg` 7200), with minute rows only for hours `hourly` lacks. `all` follows:
+  as `24h` up to 25 h, else from `hourly` with `step` = the whole hours that keep it under
+  1,500 points. No range groups minute rows into 10-minute buckets any more.
+- `GET /api/series?range=…&only=state` returns the same JSON with `points`, `segments`, `share`
+  and `stats` left out of every machine (so `name`, `state`, `first`, `last`), reading a few
+  rows per machine.
+- The page asks for `only=state` every minute while visible and updates the sentence, the state
+  words and the meters from it. It asks for the full series when the view or range changes and
+  then every minute on `1h`, every 10 minutes on `24h`, every 30 minutes on the longer ranges.
+  `window.SIMETRIC_SOURCE(range, only)` gets the second argument (`"state"` or undefined).
