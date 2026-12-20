@@ -1,9 +1,9 @@
 #!/bin/sh
-# ./check [part...]   parts: types test sender secrets docs   (no argument: all, in that order)
+# ./check [part...]   parts: types test page sender secrets docs   (no argument: all, in that order)
 set -u
 cd "$(dirname "$0")" || exit 1
 
-PARTS="types test sender secrets docs"
+PARTS="types test page sender secrets docs"
 
 ensure_deps() {
   [ -d node_modules ] || npm ci || return 1
@@ -19,6 +19,12 @@ part_test() {
   node_modules/.bin/vitest run || rc=1
   sh test/bin-simetric.sh || rc=1
   return $rc
+}
+
+part_page() {
+  ensure_deps || return 1
+  bin/build-page --check || return 1
+  node --test test/page/*.test.mjs
 }
 
 part_sender() {
