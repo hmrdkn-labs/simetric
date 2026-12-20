@@ -118,3 +118,95 @@ The five checks in `docs/BRIEF.md`, answered on one evidence page from `bin/sime
 recorded commands. Order of the live steps: deploy, install five senders, revoke and re-issue one
 token (check 3), deploy and delete the throwaway copy (check 4), then one untouched hour
 (checks 1, 2 and 5).
+
+## 9. Slice 2: a better page, uptime, and a launch
+
+Asked by Dika on 2026-12-20 after he accepted slice 1 and had the repo made public. Mode `auto`.
+Sections 1 to 8 stand except where this section says otherwise.
+
+### 9.1 What the page is for, and what that decides
+
+Read for this: public status pages (one sentence of state at the top, a bar of days per
+component), Beszel and Netdata (a table of systems with meters, then a page per system), and
+Tufte's small multiples (the same small chart repeated on one shared axis, so the eye compares).
+Three questions, in the order a person asks them:
+
+1. **Is everything all right now?** One sentence at the top: "All 5 machines reporting", or
+   "laptop has not reported for 14 min". Never colour alone: a word goes with every dot.
+2. **Which machine, and since when?** One row per machine, all rows on the same time axis:
+   name and state, the three current values as short meters (amber from 80%, red from 90%), a
+   sparkline per metric for the chosen range, and a reporting bar (below). Sorted by name;
+   machines that are not reporting float to the top.
+3. **What happened on it?** Choosing a row opens that machine (`#/m/<name>`, the back button
+   works): three large charts stacked on one time axis with one shared cursor that reads all
+   three values at a time; on ranges drawn from averages, a faint band from the minimum to the
+   maximum behind the average line, so a spike is not averaged away; the reporting bar; and per
+   metric the average and the peak for the range, with memory and disk also in bytes.
+
+Kept: ranges 1 hour, 24 hours, 7 days, 90 days, all; light and dark from the system setting;
+drawn by the page itself, no library, nothing loaded from another site; works with a keyboard
+and at phone width; refreshes each minute while visible.
+
+### 9.2 Uptime, said honestly
+
+simetric cannot tell "off" from "asleep" from "no network": it only knows whether a sample
+arrived. So the page says **reporting**, not uptime.
+
+- A minute counts as reported when it has a sample. The reporting share of a range is reported
+  minutes over the minutes since the later of the range's start and the machine's first sample.
+- **The reporting bar** is about 60 to 90 segments across the range. Each segment is full colour
+  at 100%, amber when part is missing, red when none arrived, empty before the machine existed.
+  Pointing at a segment gives its time and its share. The share for the whole range is printed
+  beside it, to one decimal.
+- **Stored so it outlives the 90 days:** `hourly` gains `n` (samples in that hour, 0 to 60), and
+  `cpu_max`, `mem_max`, `disk_max` (percent) for the band. The change is added columns only,
+  applied by a new `migrations/` file that is safe to run twice; existing hourly rows are
+  refilled from the minute rows, which all still exist. No row is deleted.
+- State words: **reporting** (last sample under 3 minutes old), **late** (3 to 15), **silent**
+  (over 15, with "since <time>"), **revoked**.
+
+### 9.3 Launch as a product
+
+- **The repo holds no instance.** `wrangler.jsonc` in git has placeholders only. Dika's values
+  move to `wrangler.instance.jsonc`, git-ignored, used with `wrangler deploy -c`. README step 6
+  loses its "empty the author's values first". (The values stay in git history; none is a
+  secret.)
+- **README opens as a product page:** one sentence, a screenshot of the page (light and dark),
+  what it costs, then "Deploy your own" in the fewest steps that were actually run. A "Deploy to
+  Cloudflare" button goes in only if a real run of it produced a working copy; otherwise it is
+  left out and the Report says why.
+- **One-line sender install,** so a machine needs no clone:
+  `curl -fsSL <raw URL>/sender/install | sh -s -- --url <address> --name <machine>`, the token
+  read from standard input or a prompt, never from the command line. Still no `sudo`.
+- **A landing page** in `site/` (plain HTML and CSS, no build tool, no tracker, nothing from
+  another site): what it is, the screenshot, **a live demo** (the real page code running on
+  made-up data generated in the browser, clearly marked as a demo), what it costs, how it
+  compares in one honest table (it does less than Beszel, Netdata or Grafana; it needs no
+  server), and the deploy steps. Published by GitHub Pages from a workflow, at
+  `hmrdkn-labs.github.io/simetric`.
+- **`./check` runs on every push** in GitHub Actions. A tag `v1.0.0` and a GitHub release with
+  short notes. Repo description, topics and homepage set.
+- **Not done, Dika's:** announcing it anywhere (Hacker News, X, Reddit), a custom domain for the
+  landing page, anything paid.
+
+### 9.4 Open: defaults Dika can change
+
+| Default | Built as |
+|---|---|
+| The word for uptime | "Reporting", because a sleeping laptop and a dead server look the same to it. A per-machine "sleeps sometimes" flag would fix that; not built. |
+| Meter colours | Amber from 80%, red from 90%, for all three metrics. |
+| Landing page address | `hmrdkn-labs.github.io/simetric`. |
+| Internal papers in the public repo | `docs/BRIEF.md` and `docs/briefs/` stay, as the record of how it was built. They name his machines, a tailnet address and his email (which is on every commit anyway). |
+
+### 9.5 Rules added
+
+| Rule | Question type | Method | Command |
+|---|---|---|---|
+| The reporting share counts minutes with a sample over minutes since the later of range start and first sample, from minute rows and from hourly `n` alike. | Example | Test | `./check test` |
+| The hourly run stores `n` and the three maxima; the migration refills old hourly rows and changes nothing when run twice. | Example | Test | `./check test` |
+| `/api/series` returns, per machine, state, points with minimum and maximum where averaged, reporting segments and the range's share. | Example | Test | `./check test` |
+| The page's script parses and renders the demo data without an error, overview and machine view. | Example | Test in a headless DOM or browser | `./check page` |
+| `wrangler.jsonc` in git holds no database id, team domain or audience tag. | Pattern | Scan | `./check secrets` |
+| The installer takes the token from standard input, never from an argument. | Example | Test | `./check sender` |
+| The landing page and demo load nothing from another site. | Pattern | Scan | `./check site` |
+| The page answers the three questions at a glance, in light and dark, on a laptop and a phone. | Judgment | Screenshots in `docs/screenshots/`, reviewed by the main agent, then Dika | none |
