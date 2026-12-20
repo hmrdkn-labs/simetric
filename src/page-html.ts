@@ -121,7 +121,7 @@ svg text { fill: var(--muted); font-size: 9px; font-family: inherit; }
     var s = svg("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": m.name + " " + metric[1] + " percent over time" });
     var span = Math.max(1, x1 - x0);
     function X(t) { return L + (t - x0) / span * (W - L - R); }
-    function Y(v) { return T + (100 - v) / 100 * (H - T - B); }
+    function Y(v) { v = Math.min(100, Math.max(0, v)); return T + (100 - v) / 100 * (H - T - B); }
     [0, 50, 100].forEach(function (v) {
       s.appendChild(svg("line", { "class": "g", x1: L, x2: W - R, y1: Y(v), y2: Y(v) }));
       var tx = svg("text", { x: L - 4, y: Y(v) + 3, "text-anchor": "end" });
