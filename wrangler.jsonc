@@ -11,7 +11,7 @@
       "binding": "DB",
       "database_name": "simetric",
       // CHANGE: the id printed by `wrangler d1 create simetric`.
-      "database_id": "00000000-0000-0000-0000-000000000000"
+      "database_id": "d01388da-0e08-422d-89ea-3ea95664f48f"
     }
   ],
   "triggers": {
@@ -24,9 +24,9 @@
     // Days to keep minute rows. Hourly averages are kept forever.
     "RETENTION_DAYS": "90",
     // CHANGE (if you use Cloudflare Access): your team domain, e.g. "myteam.cloudflareaccess.com".
-    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_TEAM_DOMAIN": "hmrdkn.cloudflareaccess.com",
     // CHANGE (if you use Cloudflare Access): the Access application's AUD tag.
-    "ACCESS_AUD": ""
+    "ACCESS_AUD": "fe29491a235eb943999620d4b317592773eff8c0d86020718bf73b1533f828fc"
     // Without Access, set the secret instead: `wrangler secret put VIEW_PASSWORD`.
   }
 }
