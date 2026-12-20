@@ -90,6 +90,8 @@ rep=$($S report --from '2000-01-01 00:00' )
 echo "$rep" | grep -q '^alpha .*rows     1' || fail "report row count wrong: $rep"
 echo "$rep" | grep -q '^beta .*rows     0' || fail "report beta wrong: $rep"
 echo "$rep" | grep -q '^database size:' || fail "report has no database size"
-$S report --from '2000-01-01T00:00:00Z' --to '2000-01-02' | grep -q '^alpha .*rows     0' || fail "report window ignored"
+# captured, not piped into grep -q: grep exits at the first match and the script's last echo would get a closed pipe
+rep=$($S report --from '2000-01-01T00:00:00Z' --to '2000-01-02')
+echo "$rep" | grep -q '^alpha .*rows     0' || fail "report window ignored"
 if $S report --from "x'; DROP TABLE machines; --" >/dev/null 2>&1; then fail "bad time should be refused"; fi
 echo "bin/simetric: ok"

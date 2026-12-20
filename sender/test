@@ -146,12 +146,22 @@ newhome() { # sets H to a fresh home with config and a mode-600 token
 	cp "$data/proc/stat.a" "$proc/stat"
 }
 setstate() { printf '%s %s %s\n' "$1" "$2" "$3" >"$H/.cache/simetric/cpu-state"; }
+# shellcheck disable=SC2016 # the script is for the inner shell
+bbfakes='for f in "$1"/*; do n=${f##*/}; eval "$n() { /bin/sh \"$f\" \"\$@\"; }"; done; . "$2"'
 dry() { # dry SHELL [env...] : runs the sender in dry-run mode, body in $T/out
 	s=$1
 	shift
 	case $s in
 	busybox)
+		# Ubuntu's busybox runs its own applets (and ash builtins) before looking at PATH, so the
+		# fakes on PATH would be ignored. Shell functions come first, so each fake is made a
+		# function and the unmodified sender is sourced after them.
 		env HOME="$H" PATH="$T/bin:$PATH" SIMETRIC_OS=linux SIMETRIC_PROC="$proc" SIMETRIC_DRY_RUN=1 "$@" \
+			busybox sh -c "$bbfakes" busybox "$T/bin" "$sender" >"$T/out" 2>"$T/err"
+		;;
+	busybox-real)
+		# no fakes: busybox's own applets, as on Alpine or a router
+		env HOME="$H" PATH="$PATH" SIMETRIC_OS=linux SIMETRIC_PROC="$proc" SIMETRIC_DRY_RUN=1 "$@" \
 			busybox sh "$sender" >"$T/out" 2>"$T/err"
 		;;
 	*)
@@ -232,6 +242,23 @@ for sh_ in $shells; do
 	dry "$sh_"
 	expect "[$label] 100%" '100.0' "$(sed -n 's/.*"cpu_pct":\([0-9.]*\).*/\1/p' "$T/out")"
 done
+
+# busybox's own applets (real df, real sleep): the sender must work with them, not only with fakes
+if command -v busybox >/dev/null 2>&1; then
+	newhome
+	cp "$data/proc/stat.b" "$proc/stat"
+	setstate 1500 10000 "$(date +%s)"
+	dry busybox-real
+	body=$(cat "$T/out")
+	expect "[busybox applets] state from the last run: exit 0, 25.0%, memory, no error" "0:25.0:12582912000:" \
+		"$rc:$(printf '%s' "$body" | sed -n 's/.*"cpu_pct":\([0-9.]*\),.*"mem_used":\([0-9]*\),.*/\1:\2/p'):$(cat "$T/err")"
+	disk=$(printf '%s' "$body" | sed -n 's/.*"disk_used":\([0-9]*\),"disk_total":\([0-9]*\)}.*/\1 \2/p')
+	truth "[busybox applets] disk numbers from the real df: 0 < used <= total" sh -c "set -- $disk; [ \$# -eq 2 ] && [ \"\$1\" -gt 0 ] && [ \"\$1\" -le \"\$2\" ]"
+	newhome # no state: the real sleep 1, two readings of the same counters
+	dry busybox-real
+	expect "[busybox applets] first run without state: exit 0, 0.0% from equal readings" "0:0.0:" \
+		"$rc:$(sed -n 's/.*"cpu_pct":\([0-9.]*\),.*/\1/p' "$T/out"):$(cat "$T/err")"
+fi
 
 # --- token and config ----------------------------------------------------------------------
 for mode in 640 644 604 660; do
