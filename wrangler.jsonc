@@ -1,4 +1,7 @@
 {
+  // A template: placeholders only. Your own values go in wrangler.instance.jsonc (git-ignored):
+  //   cp wrangler.jsonc wrangler.instance.jsonc, fill it in, then
+  //   wrangler deploy -c wrangler.instance.jsonc
   "$schema": "node_modules/wrangler/config-schema.json",
   // The Worker's name. Change it if you want a different name for your copy.
   "name": "simetric",
@@ -11,7 +14,7 @@
       "binding": "DB",
       "database_name": "simetric",
       // CHANGE: the id printed by `wrangler d1 create simetric`.
-      "database_id": "d01388da-0e08-422d-89ea-3ea95664f48f"
+      "database_id": "REPLACE-WITH-YOUR-D1-DATABASE-ID"
     }
   ],
   "triggers": {
@@ -19,14 +22,14 @@
     "crons": ["5 * * * *"]
   },
   // CHANGE: a hostname in a zone on your Cloudflare account.
-  "routes": [{ "pattern": "simetric.hamardikan.com", "custom_domain": true }],
+  "routes": [{ "pattern": "simetric.example.com", "custom_domain": true }],
   "vars": {
     // Days to keep minute rows. Hourly averages are kept forever.
     "RETENTION_DAYS": "90",
     // CHANGE (if you use Cloudflare Access): your team domain, e.g. "myteam.cloudflareaccess.com".
-    "ACCESS_TEAM_DOMAIN": "hmrdkn.cloudflareaccess.com",
+    "ACCESS_TEAM_DOMAIN": "",
     // CHANGE (if you use Cloudflare Access): the Access application's AUD tag.
-    "ACCESS_AUD": "fe29491a235eb943999620d4b317592773eff8c0d86020718bf73b1533f828fc"
+    "ACCESS_AUD": ""
     // Without Access, set the secret instead: `wrangler secret put VIEW_PASSWORD`.
   }
 }

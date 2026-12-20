@@ -49,6 +49,20 @@ echo slept >>"$T/rec/sleep.log"
 ENDN
 	fake curl <<ENDN
 #!/bin/sh
+case "\$*" in
+*/sender/simetric-send)
+	# the installer fetching the sender: SIMETRIC_RAW/sender/simetric-send, written to the -o file
+	echo "\$@" >>"$T/rec/download.args"
+	out=
+	prev=
+	for a in "\$@"; do
+		[ "\$prev" = -o ] && out=\$a
+		prev=\$a
+	done
+	cp "$sender" "\$out"
+	exit 0
+	;;
+esac
 echo "\$@" >"$T/rec/curl.args"
 cat >"$T/rec/curl.stdin"
 case \${FAKE_CURL:-ok} in
@@ -433,6 +447,89 @@ rc=$?
 if [ "$rc" -ne 0 ] && grep -q "launchctl bootstrap gui/$uid" "$T/err"; then
 	ok "macOS install without a GUI session: says what to run later, exits non-zero"
 else bad "macOS install without a GUI session" "rc=$rc $(cat "$T/err")"; fi
+
+# --- the installer, piped from curl, and where the token comes from -------------------------
+# A lone installer (nothing beside it), as when it comes from `curl ... | sh`.
+lone() { rm -rf "$T/lone"; mkdir "$T/lone"; cp "$installer" "$T/lone/install"; }
+raw=https://raw.example.test/simetric/main
+nofiles() { # nofiles NAME : nothing was written under $H
+	if [ ! -e "$H/.config/simetric/token" ] && [ ! -e "$H/.local/bin/simetric-send" ] && [ ! -e "$T/crontab.store" ]; then
+		ok "$1: nothing written"
+	else bad "$1: nothing written" "$(find "$H" -type f 2>/dev/null)"; fi
+}
+
+newhome # piped into sh, token typed at the prompt (the prompt reads SIMETRIC_TTY instead of /dev/tty)
+rm -rf "$H/.config" "$H/.cache"
+cp "$data/proc/stat.b" "$proc/stat"
+printf 'typed-token\n' >"$T/tty"
+instenv linux env SIMETRIC_RAW=$raw SIMETRIC_TTY="$T/tty" /bin/sh -s -- --url https://example.test --name testbox <"$installer" >"$T/out" 2>"$T/err"
+rc=$?
+expect "piped install: exit 0" 0 "$rc"
+expect "piped install: downloaded the sender from SIMETRIC_RAW" "-fsSL -o $T/lone/x $raw/sender/simetric-send" "$(sed "s#-o [^ ]* #-o $T/lone/x #" "$T/rec/download.args")"
+truth "piped install: sender is in place and executable" test -x "$H/.local/bin/simetric-send"
+truth "piped install: sender is the downloaded one" cmp -s "$sender" "$H/.local/bin/simetric-send"
+expect "piped install: token from the prompt" typed-token "$(cat "$H/.config/simetric/token")"
+truth "piped install: token file mode 600" test -n "$(find "$H/.config/simetric/token" -perm 600 -print)"
+expect "piped install: --name sets the machine" 'url=https://example.test
+machine=testbox' "$(cat "$H/.config/simetric/config")"
+expect "piped install: one simetric cron line" 1 "$(grep -c '# simetric$' "$T/crontab.store")"
+truth "piped install: temporary download removed" test -z "$(find "$T" -maxdepth 1 -name 'simetric-install.*' -print)"
+case $(cat "$T/out") in *'HTTP 204'*) ok "piped install: first sample accepted" ;; *) bad "piped install: first sample accepted" "$(cat "$T/out" "$T/err")" ;; esac
+case $(cat "$T/out" "$T/err") in *typed-token*) bad "piped install: the token is not echoed" ;; *) ok "piped install: the token is not echoed" ;; esac
+
+newhome # a file with nothing beside it, token from standard input, --machine still works
+rm -rf "$H/.config" "$H/.cache"
+lone
+cp "$data/proc/stat.b" "$proc/stat"
+instenv linux env SIMETRIC_RAW=$raw /bin/sh "$T/lone/install" --url https://example.test --machine testbox --token-stdin <<ENDN >"$T/out" 2>"$T/err"
+stdin-token
+ENDN
+rc=$?
+expect "lone installer, --token-stdin: exit 0" 0 "$rc"
+expect "lone installer, --token-stdin: token from stdin" stdin-token "$(cat "$H/.config/simetric/token")"
+truth "lone installer, --token-stdin: sender downloaded and installed" cmp -s "$sender" "$H/.local/bin/simetric-send"
+
+newhome # piped into sh with --token-stdin: refused, because stdin is the script
+rm -rf "$H/.config" "$H/.cache"
+instenv linux env SIMETRIC_RAW=$raw /bin/sh -s -- --url https://example.test --name testbox --token-stdin <"$installer" >"$T/out" 2>"$T/err"
+rc=$?
+if [ "$rc" -eq 1 ] && grep -q 'piped' "$T/err"; then ok "piped install with --token-stdin: says why, exits 1"; else bad "piped install with --token-stdin" "rc=$rc $(cat "$T/err")"; fi
+nofiles "piped install with --token-stdin"
+
+newhome # token already in a mode-600 file: kept, not asked for
+lone
+cp "$data/proc/stat.b" "$proc/stat"
+instenv linux env SIMETRIC_RAW=$raw SIMETRIC_TTY=/nonexistent/tty /bin/sh -s -- --url https://example.test --name testbox <"$T/lone/install" >"$T/out" 2>"$T/err"
+rc=$?
+expect "existing token file: exit 0" 0 "$rc"
+expect "existing token file: kept" test-token "$(cat "$H/.config/simetric/token")"
+
+newhome # existing token file readable by others: refused
+chmod 644 "$H/.config/simetric/token"
+lone
+instenv linux env SIMETRIC_RAW=$raw /bin/sh "$T/lone/install" --url https://example.test --name testbox >"$T/out" 2>"$T/err"
+rc=$?
+if [ "$rc" -eq 1 ] && grep -q 'mode 600' "$T/err" && [ ! -e "$H/.local/bin/simetric-send" ]; then ok "existing token file, mode 644: refused, nothing installed"; else bad "existing token file, mode 644" "rc=$rc $(cat "$T/err")"; fi
+
+newhome # no token anywhere and no terminal
+rm -rf "$H/.config" "$H/.cache"
+lone
+instenv linux env SIMETRIC_RAW=$raw SIMETRIC_TTY=/nonexistent/tty /bin/sh -s -- --url https://example.test --name testbox <"$T/lone/install" >"$T/out" 2>"$T/err"
+rc=$?
+if [ "$rc" -eq 1 ] && grep -q 'no terminal' "$T/err" && grep -q -e '--token-stdin' "$T/err"; then ok "no terminal and no token file: says so, exits 1"; else bad "no terminal and no token file" "rc=$rc $(cat "$T/err")"; fi
+nofiles "no terminal and no token file"
+
+newhome # a token as an argument is refused, in every spelling, and nothing is written
+rm -rf "$H/.config" "$H/.cache"
+lone
+for opt in "--token abc123" "--token=abc123" "--password abc123" "--secret=abc123"; do
+	# shellcheck disable=SC2086
+	instenv linux env SIMETRIC_RAW=$raw /bin/sh "$T/lone/install" --url https://example.test --name testbox $opt >"$T/out" 2>"$T/err"
+	rc=$?
+	if [ "$rc" -eq 2 ] && grep -q 'history' "$T/err"; then ok "refused: $opt"; else bad "refused: $opt" "rc=$rc $(cat "$T/err")"; fi
+	nofiles "refused: $opt"
+	truth "refused: $opt, the value is not echoed" test -z "$(grep abc123 "$T/out" "$T/err")"
+done
 
 if [ "$fails" -eq 0 ]; then
 	printf 'sender: all cases passed\n'
