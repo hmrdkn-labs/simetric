@@ -1,0 +1,13 @@
+Processes: 700 total, 3 running, 697 sleeping, 3000 threads 
+2026/12/20 10:00:00
+Load Avg: 2.00, 2.00, 2.00 
+CPU usage: 3.34% user, 11.71% sys, 84.93% idle 
+SharedLibs: 1G resident, 0B data, 0B linkedit.
+PhysMem: 23G used (2751M wired, 1341M compressor), 423M unused.
+
+Processes: 700 total, 3 running, 697 sleeping, 3000 threads 
+2026/12/20 10:00:01
+Load Avg: 2.00, 2.00, 2.00 
+CPU usage: 4.31% user, 2.70% sys, 92.99% idle 
+SharedLibs: 1G resident, 0B data, 0B linkedit.
+PhysMem: 22G used (2733M wired, 1341M compressor), 745M unused.

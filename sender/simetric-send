@@ -1,0 +1,201 @@
+#!/bin/sh
+# simetric-send: read this machine's CPU, memory and disk numbers, send one sample, exit.
+# Reads ~/.config/simetric/config and ~/.config/simetric/token. Prints nothing on success.
+# Test hooks: SIMETRIC_PROC (replaces /proc), SIMETRIC_DRY_RUN=1 (print body, send nothing),
+# SIMETRIC_OS (linux or darwin), SIMETRIC_NO_CURL=1 (act as if curl is missing),
+# SIMETRIC_VERBOSE=1 (print the result; the installer uses it).
+PATH="${PATH:+$PATH:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH
+LC_ALL=C
+export LC_ALL
+umask 077
+
+conf_dir="$HOME/.config/simetric"
+conf="$conf_dir/config"
+tokenfile="$conf_dir/token"
+cache="$HOME/.cache/simetric"
+lasterr="$cache/last-error"
+state="$cache/cpu-state"
+wgetconf="$cache/wget-conf"
+errf="$cache/http-err"
+proc="${SIMETRIC_PROC:-/proc}"
+os="${SIMETRIC_OS:-$(uname -s)}"
+
+fail() {
+	printf 'simetric-send: %s\n' "$1" >&2
+	{
+		mkdir -p "$cache" &&
+			printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >"$lasterr"
+	} 2>/dev/null
+	exit 1
+}
+
+trap 'rm -f "$wgetconf" "$errf" 2>/dev/null' EXIT
+trap 'exit 1' INT TERM HUP
+
+isnum() {
+	case $1 in
+	'' | *[!0-9]*) return 1 ;;
+	esac
+}
+
+# --- config and token ---------------------------------------------------------------------
+[ -f "$conf" ] || fail "config missing: $conf"
+getkey() { sed -n "s/^$1=//p" "$conf" | head -n 1; }
+url=$(getkey url)
+machine=$(getkey machine)
+[ -n "$url" ] || fail "config has no url= line"
+[ -n "$machine" ] || fail "config has no machine= line"
+url=${url%/}
+
+[ -f "$tokenfile" ] || fail "token file missing: $tokenfile"
+loose=$(find -L "$tokenfile" \( -perm -040 -o -perm -020 -o -perm -010 -o -perm -004 -o -perm -002 -o -perm -001 \) -print)
+[ -z "$loose" ] || fail "token file $tokenfile must not be accessible by group or others (chmod 600)"
+IFS= read -r token <"$tokenfile"
+[ -n "$token" ] || fail "token file is empty"
+case $token in
+*[!A-Za-z0-9_.~-]*) fail "token file holds characters a token never has" ;;
+esac
+
+mkdir -p "$cache" 2>/dev/null || fail "cannot create $cache"
+
+# --- numbers ------------------------------------------------------------------------------
+read_stat() { # prints "busy total" from the first line of /proc/stat
+	awk '/^cpu /{t=0; for(i=2;i<=9;i++) t+=$i; printf "%.0f %.0f\n", t-$5-$6, t; exit}' "$proc/stat"
+}
+
+linux_numbers() {
+	[ -r "$proc/stat" ] || fail "cannot read $proc/stat"
+	cur=$(read_stat)
+	[ -n "$cur" ] || fail "no cpu line in $proc/stat"
+	read -r cb ct <<ENDN
+$cur
+ENDN
+	cores=$(grep -c '^cpu[0-9]' "$proc/stat")
+	need_two=1
+	if [ -f "$state" ]; then
+		pb='' pt='' pe=''
+		read -r pb pt pe <"$state"
+		now=$(date +%s)
+		if isnum "$pb" && isnum "$pt" && isnum "$pe" && [ "$pe" -le "$now" ] &&
+			[ $((now - pe)) -le 600 ] && [ "$cb" -ge "$pb" ] && [ "$ct" -ge "$pt" ]; then
+			need_two=0
+		fi
+	fi
+	if [ "$need_two" = 1 ]; then
+		pb=$cb pt=$ct
+		sleep 1
+		cur=$(read_stat)
+		[ -n "$cur" ] || fail "no cpu line in $proc/stat"
+		read -r cb ct <<ENDN
+$cur
+ENDN
+	fi
+	printf '%s %s %s\n' "$cb" "$ct" "$(date +%s)" >"$state.tmp" && mv "$state.tmp" "$state"
+	cpu_pct=$(awk -v b="$((cb - pb))" -v t="$((ct - pt))" \
+		'BEGIN{p=(t>0)?100*b/t:0; if(p<0)p=0; if(p>100)p=100; printf "%.1f", p}')
+
+	mem=$(awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2}
+		END{if(t==""||a=="")exit 1; printf "%.0f %.0f\n",(t-a)*1024,t*1024}' "$proc/meminfo") ||
+		fail "no MemTotal or MemAvailable in $proc/meminfo"
+	read -r mem_used mem_total <<ENDN
+$mem
+ENDN
+	disk=$(df -Pk / | awk 'NR==2{printf "%.0f %.0f\n",$3*1024,($3+$4)*1024}') || fail "df / failed"
+	read -r disk_used disk_total <<ENDN
+$disk
+ENDN
+}
+
+darwin_numbers() {
+	cores=$(sysctl -n hw.ncpu) || fail "sysctl hw.ncpu failed"
+	# Second sample of top: the first one is the average since boot.
+	cpu_pct=$(top -l 2 -n 0 -s 1 | awk '/CPU usage/{for(i=1;i<=NF;i++) if($i=="idle") idle=$(i-1)+0; seen=1}
+		END{if(!seen)exit 1; p=100-idle; if(p<0)p=0; if(p>100)p=100; printf "%.1f", p}') ||
+		fail "cannot read CPU from top"
+	mem_total=$(sysctl -n hw.memsize) || fail "sysctl hw.memsize failed"
+	# Activity Monitor's "Memory Used": app memory (anonymous - purgeable) + wired + compressed.
+	mem_used=$(vm_stat | awk '
+		/page size of/{for(i=1;i<=NF;i++) if($i=="of") ps=$(i+1)+0}
+		/^Anonymous pages:/{anon=$NF+0}
+		/^Pages purgeable:/{purg=$NF+0}
+		/^Pages wired down:/{wired=$NF+0}
+		/^Pages occupied by compressor:/{comp=$NF+0}
+		END{if(!ps)exit 1; printf "%.0f", (anon-purg+wired+comp)*ps}') || fail "cannot read vm_stat"
+	isnum "$mem_used" || fail "vm_stat gave no usable numbers"
+	isnum "$mem_total" || fail "sysctl hw.memsize gave no usable number"
+	[ "$mem_used" -le "$mem_total" ] || mem_used=$mem_total
+	disk=$(df -Pk /System/Volumes/Data | awk 'NR==2{printf "%.0f %.0f\n",($2-$4)*1024,$2*1024}') ||
+		fail "df /System/Volumes/Data failed"
+	read -r disk_used disk_total <<ENDN
+$disk
+ENDN
+}
+
+case $os in
+Linux | linux) linux_numbers ;;
+Darwin | darwin) darwin_numbers ;;
+*) fail "unsupported system: $os" ;;
+esac
+
+isnum "$cores" || fail "no usable number for cpu_cores"
+isnum "$mem_used" || fail "no usable number for mem_used"
+isnum "$mem_total" || fail "no usable number for mem_total"
+isnum "$disk_used" || fail "no usable number for disk_used"
+isnum "$disk_total" || fail "no usable number for disk_total"
+case $cpu_pct in
+'' | *[!0-9.]*) fail "no usable number for cpu_pct" ;;
+esac
+
+body=$(printf '{"cpu_pct":%s,"cpu_cores":%s,"mem_used":%s,"mem_total":%s,"disk_used":%s,"disk_total":%s}' \
+	"$cpu_pct" "$cores" "$mem_used" "$mem_total" "$disk_used" "$disk_total")
+
+if [ -n "${SIMETRIC_DRY_RUN:-}" ]; then
+	printf '%s\n' "$body"
+	exit 0
+fi
+
+# --- send ---------------------------------------------------------------------------------
+endpoint="$url/v1/samples"
+status=''
+if [ -z "${SIMETRIC_NO_CURL:-}" ] && command -v curl >/dev/null 2>&1; then
+	# Request settings go in on stdin so the token never shows in the process list.
+	qbody=$(printf '%s' "$body" | sed 's/"/\\"/g')
+	status=$(printf 'url = "%s"\nrequest = "POST"\nheader = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\ndata = "%s"\n' \
+		"$endpoint" "$token" "$qbody" |
+		curl -sS -o /dev/null -w '%{http_code}' --max-time 15 -K - 2>"$errf")
+	rc=$?
+	if [ "$rc" -ne 0 ]; then
+		fail "curl exit $rc: $(head -n 1 "$errf" | tr -d '\r')"
+	fi
+elif command -v wget >/dev/null 2>&1; then
+	tmo=''
+	command -v timeout >/dev/null 2>&1 && tmo='timeout 18'
+	if wget --help 2>&1 | grep -q -e '--config'; then
+		# GNU wget: the header goes through a mode-600 file, removed on exit.
+		printf 'header = Authorization: Bearer %s\n' "$token" >"$wgetconf"
+		# shellcheck disable=SC2086 # $tmo is empty or the two words "timeout 18"
+		$tmo wget -q -S -O /dev/null --timeout=15 --tries=1 --config="$wgetconf" \
+			--header='Content-Type: application/json' --post-data="$body" "$endpoint" 2>"$errf"
+	else
+		# BusyBox wget has no config file: the token is visible in the process list.
+		# shellcheck disable=SC2086 # $tmo is empty or the two words "timeout 18"
+		$tmo wget -q -S -O /dev/null -T 15 --header="Authorization: Bearer $token" \
+			--header='Content-Type: application/json' --post-data="$body" "$endpoint" 2>"$errf"
+	fi
+	rc=$?
+	status=$(awk '/^ *HTTP\//{s=$2} END{print s}' "$errf")
+	if [ "$rc" -ne 0 ]; then
+		fail "wget exit $rc${status:+, HTTP $status}"
+	fi
+	[ -n "$status" ] || status=204
+else
+	fail "neither curl nor wget is installed"
+fi
+
+if [ "$status" != 204 ]; then
+	fail "HTTP $status"
+fi
+rm -f "$lasterr"
+[ -z "${SIMETRIC_VERBOSE:-}" ] || printf 'sample accepted: HTTP %s\n' "$status"
+exit 0
