@@ -11,3 +11,7 @@ site/screenshots/
 .private/
 simetric.config.json
 .cloudflare/
+# bun.lock is the only lockfile. This Mac's global git hook runs `pnpm lefthook` on every commit,
+# which leaves a pnpm-lock.yaml here.
+pnpm-lock.yaml
+package-lock.json
