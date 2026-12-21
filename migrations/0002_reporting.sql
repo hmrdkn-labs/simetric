@@ -1,7 +1,7 @@
 -- Reporting (SPEC 9.2): per hour, how many minutes had a sample (n), and the lowest and highest
 -- percent of each meter. Columns are only added; the one UPDATE refills existing hourly rows from
--- the minute rows that still exist. Nothing is deleted. wrangler records this file in
--- d1_migrations, so it runs once per database.
+-- the minute rows that still exist. Nothing is deleted. The d1_migrations table records this
+-- file, so it runs once per database.
 ALTER TABLE hourly ADD COLUMN n INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE hourly ADD COLUMN cpu_min REAL;
 ALTER TABLE hourly ADD COLUMN cpu_max REAL;

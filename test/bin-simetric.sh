@@ -1,62 +1,61 @@
 #!/bin/sh
-# Drives bin/simetric against a local D1 (wrangler --local) in a temporary directory.
+# Drives bin/simetric against a local D1 (cf --local) in a temporary directory.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 STATE=$(mktemp -d)
 trap 'rm -rf "$STATE"' EXIT
-export SIMETRIC_LOCAL=1 SIMETRIC_PERSIST="$STATE" WRANGLER_HIDE_BANNER=true
 S=bin/simetric
 fail() { echo "FAIL: $*" >&2; exit 1; }
-WR=node_modules/.bin/wrangler
+CF=node_modules/.bin/cf
+LOCAL_DB=00000000-0000-4000-8000-000000000000
 
-# --- which config wrangler gets, and that migrate passes it on (a fake wrangler records its arguments)
-# A copy of the script in a scratch tree, so a real wrangler.instance.jsonc is never touched.
+# --- which database cf is given (a fake cf records its arguments and answers `d1 list`)
+# A copy of the script in a scratch tree, so a real simetric.config.json is never read.
 FAKE=$STATE/fake
 mkdir -p "$FAKE/tree/bin"
 cp bin/simetric "$FAKE/tree/bin/simetric"
-cat >"$FAKE/wrangler" <<'ENDF'
+cat >"$FAKE/cf" <<'ENDF'
 #!/bin/sh
 echo "$*" >>"$FAKE_LOG"
+case "$1 $2" in
+  'd1 list') echo '[{"uuid":"11111111-1111-4111-8111-111111111111","name":"simetric-other"},{"uuid":"22222222-2222-4222-8222-222222222222","name":"mine"}]' ;;
+  'd1 raw') echo '[{"results":{"columns":["l"],"rows":[]},"meta":{}}]' ;;
+esac
 ENDF
-chmod +x "$FAKE/wrangler"
-run_fake() { : >"$FAKE/log"; FAKE_LOG="$FAKE/log" SIMETRIC_WRANGLER="$FAKE/wrangler" SIMETRIC_LOCAL='' sh "$FAKE/tree/bin/simetric" "$@" >/dev/null 2>&1 || true; cat "$FAKE/log"; }
-case $(run_fake migrate) in
-  'd1 migrations apply DB --remote') ;;
-  *) fail "neither config: migrate should run plain 'd1 migrations apply DB --remote', got: $(run_fake migrate)" ;;
+chmod +x "$FAKE/cf"
+run_fake() { : >"$FAKE/log"; FAKE_LOG="$FAKE/log" SIMETRIC_CF="$FAKE/cf" sh "$FAKE/tree/bin/simetric" "$@" >/dev/null 2>&1 || true; tail -n 1 "$FAKE/log"; }
+got=$(SIMETRIC_DB_ID=33333333-3333-4333-8333-333333333333 run_fake migrate)
+[ "$got" = "d1 migrations apply 33333333-3333-4333-8333-333333333333 --dir $FAKE/tree/migrations" ] || fail "SIMETRIC_DB_ID should pick the database, got: $got"
+echo '{ "name": "mine", "databaseId": "44444444-4444-4444-8444-444444444444" }' >"$FAKE/tree/simetric.config.json"
+got=$(run_fake machine list)
+case $got in
+  "d1 raw 44444444-4444-4444-8444-444444444444 --sql "*) ;;
+  *) fail "databaseId in simetric.config.json should pick the database, got: $got" ;;
 esac
-touch "$FAKE/tree/wrangler.instance.jsonc"
-case $(run_fake migrate) in
-  "d1 migrations apply DB --remote -c $FAKE/tree/wrangler.instance.jsonc") ;;
-  *) fail "wrangler.instance.jsonc exists: migrate should pass it with -c, got: $(run_fake migrate)" ;;
+echo '{ "name": "mine" }' >"$FAKE/other.json"
+got=$(SIMETRIC_CONFIG="$FAKE/other.json" run_fake machine list)
+case $got in
+  "d1 raw 22222222-2222-4222-8222-222222222222 --sql "*) ;;
+  *) fail "with no id, the database is the one whose name is exactly the instance's name; SIMETRIC_CONFIG wins over simetric.config.json; got: $got" ;;
 esac
-case $(SIMETRIC_CONFIG=other.jsonc run_fake migrate) in
-  "d1 migrations apply DB --remote -c $PWD/other.jsonc") ;;
-  *) fail "SIMETRIC_CONFIG set: migrate should pass it, and not the instance file, got: $(SIMETRIC_CONFIG=other.jsonc run_fake migrate)" ;;
+rm "$FAKE/tree/simetric.config.json"
+got=$(run_fake machine list)
+case $got in
+  'd1 list --name simetric '*) ;;
+  *) fail "no database named simetric: should stop after the lookup, got: $got" ;;
 esac
-case $(run_fake machine list) in
-  "d1 execute DB --remote --json --command "*" -c $FAKE/tree/wrangler.instance.jsonc") ;;
-  *) fail "machine list should use the instance config too" ;;
-esac
-rm "$FAKE/tree/wrangler.instance.jsonc"
-echo "bin/simetric config choice: ok"
+got=$(SIMETRIC_LOCAL=1 SIMETRIC_PERSIST=/tmp/p run_fake migrate)
+[ "$got" = "d1 migrations apply $LOCAL_DB --dir $FAKE/tree/migrations --local --persist-to /tmp/p" ] || fail "local: got: $got"
+echo "bin/simetric database choice: ok"
 
-# --- migrate against a real local database, with a config of its own pointing at the migrations
-MIG=$STATE/migrations
-mkdir -p "$MIG"
-cp migrations/*.sql "$MIG"/
-cat >"$STATE/config.jsonc" <<ENDC
-{
-  "name": "simetric-test",
-  "compatibility_date": "2026-08-22",
-  "d1_databases": [{ "binding": "DB", "database_name": "simetric", "database_id": "local-test", "migrations_dir": "$MIG" }]
-}
-ENDC
-export SIMETRIC_CONFIG="$STATE/config.jsonc"
+# --- the real cf against a local database
+export SIMETRIC_LOCAL=1 SIMETRIC_PERSIST="$STATE" SIMETRIC_CONFIG="$STATE/none.json"
+raw() { "$CF" d1 raw "$LOCAL_DB" --local --persist-to "$STATE" --sql "$1"; }
 $S migrate >/dev/null 2>&1 || fail "migrate failed"
 $S machine list >/dev/null 2>&1 || fail "migrate did not create the tables"
 second=$($S migrate 2>&1) || fail "migrate, second run, failed"
-echo "$second" | grep -qi 'no migrations to apply' || fail "migrate twice should find nothing to apply: $second"
+[ "$(printf '%s' "$second" | tr -d ' \n')" = '[]' ] || fail "migrate twice should find nothing to apply: $second"
 echo "bin/simetric migrate: ok"
 
 t1=$($S machine add alpha 2>/dev/null)
@@ -65,7 +64,7 @@ $S machine list | grep -q '^alpha .*live' || fail "alpha not listed live"
 
 # stored hash is the SHA-256 of the token, never the token
 h=$(printf '%s' "$t1" | shasum -a 256 | cut -d' ' -f1)
-out=$("$WR" d1 execute DB --local -c "$SIMETRIC_CONFIG" --persist-to "$STATE" --json --command "SELECT token_hash AS l FROM machines WHERE name = 'alpha'")
+out=$(raw "SELECT token_hash AS l FROM machines WHERE name = 'alpha'")
 echo "$out" | grep -q "$h" || fail "hash of the token is not stored"
 echo "$out" | grep -q "$t1" && fail "the token itself is stored"
 
@@ -80,7 +79,7 @@ $S machine list | grep -q '^alpha .*revoked' || fail "alpha not listed revoked"
 $S machine list | grep -q '^beta .*live' || fail "beta should still be live"
 
 # a sample row for alpha, then add alpha again: new token, samples kept
-"$WR" d1 execute DB --local -c "$SIMETRIC_CONFIG" --persist-to "$STATE" --command "INSERT INTO samples SELECT id, CAST(strftime('%s','now') AS INTEGER) - 120, 1, 1, 1, 2, 1, 2 FROM machines WHERE name = 'alpha'" >/dev/null
+raw "INSERT INTO samples SELECT id, CAST(strftime('%s','now') AS INTEGER) - 120, 1, 1, 1, 2, 1, 2 FROM machines WHERE name = 'alpha'" >/dev/null
 t2=$($S machine add alpha 2>/dev/null)
 echo "$t2" | grep -Eq '^smt_[0-9a-f]{40}$' || fail "re-add did not print a token"
 [ "$t1" != "$t2" ] || fail "re-add reused the token"

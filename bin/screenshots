@@ -2,7 +2,7 @@
 // bin/screenshots [--demo | --worker]
 // Writes docs/screenshots/{overview,machine}-{light,dark}-{1440,390}.png with headless Chrome.
 //   --demo    (default) the built demo page, file://site/demo/index.html, made-up data in the page
-//   --worker  the real Worker under `wrangler dev` on port 8791 over a local D1 seeded with the
+//   --worker  the real Worker under `cf dev` on port 8791 over a local D1 seeded with the
 //             same five machines (needs /api/series); VIEW_PASSWORD comes from a git-ignored .dev.vars
 // Overview is on 24 hours, the machine view (web-1) on 7 days, so the min-max band shows.
 // Chrome: $CHROME or /Applications/Google Chrome.app; no dependency is added to the repo.
@@ -20,6 +20,7 @@ const worker = process.argv.includes("--worker");
 const PORT = 8791;
 const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PASSWORD = "screenshots";
+const LOCAL_DB = "00000000-0000-4000-8000-000000000000";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const children = [];
 const cleanups = [];
@@ -59,16 +60,19 @@ async function startWorker() {
   const file = join(root, ".build", "seed.sql");
   writeFileSync(file, sql.join("\n") + "\n");
 
-  const wr = (args) => {
-    const r = spawnSync(join(root, "node_modules", ".bin", "wrangler"), [...args, "--persist-to", state], { cwd: root, encoding: "utf8" });
-    if (r.status !== 0) throw new Error(`wrangler ${args.join(" ")} failed:\n${r.stdout}${r.stderr}`);
+  // No instance file: the Worker runs on the defaults, with the password from .dev.vars.
+  const env = { ...process.env, SIMETRIC_CONFIG: join(state, "none.json"), SIMETRIC_STATE: state };
+  const cf = join(root, "node_modules", ".bin", "cf");
+  // LOCAL_DB is the id cloudflare.config.ts gives the database under `cf dev`.
+  const d1 = (args) => {
+    const r = spawnSync(cf, ["d1", ...args, "--local", "--persist-to", state], { cwd: root, env, encoding: "utf8" });
+    if (r.status !== 0) throw new Error(`cf d1 ${args.slice(0, 3).join(" ")} failed:\n${r.stdout}${r.stderr}`);
   };
-  if (existsSync(join(root, "migrations"))) wr(["d1", "migrations", "apply", "DB", "--local"]);
-  else wr(["d1", "execute", "DB", "--local", "--file", "schema.sql"]);
-  wr(["d1", "execute", "DB", "--local", "--file", file]);
+  d1(["migrations", "apply", LOCAL_DB]);
+  for (let k = 0; k < sql.length; k += 5) d1(["raw", LOCAL_DB, "--sql", sql.slice(k, k + 5).join("\n")]);
 
-  const dev = spawn(join(root, "node_modules", ".bin", "wrangler"), ["dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", state],
-    { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  const dev = spawn(cf, ["dev", "--", "--port", String(PORT), "--host", "127.0.0.1", "--strictPort"],
+    { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
   children.push(dev);
   let log = "";
   dev.stdout.on("data", (d) => (log += d));
@@ -82,7 +86,7 @@ async function startWorker() {
     } catch (e) { if (String(e).includes("no /api/series")) throw e; }
     await sleep(500);
   }
-  throw new Error("wrangler dev did not come up:\n" + log.slice(-2000));
+  throw new Error("cf dev did not come up:\n" + log.slice(-2000));
 }
 
 // ---- Chrome over the DevTools protocol (Node's own WebSocket) ----

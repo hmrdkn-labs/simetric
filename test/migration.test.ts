@@ -56,7 +56,7 @@ describe("migration 0002", () => {
   it("refills from the minute rows alone: running its UPDATE again gives the same rows", async () => {
     await migrate();
     const before = await dump("hourly");
-    const refill = migrations.find((m) => m.name.startsWith("0002"))!.queries.filter((q) => q.trimStart().startsWith("UPDATE"));
+    const refill = migrations.find((m) => m.name.startsWith("0002"))!.queries.filter((q) => /^UPDATE hourly$/m.test(q));
     expect(refill.length).toBe(1);
     await applyD1Migrations(env.DB, [{ name: "refill-again", queries: refill }]);
     expect(await dump("hourly")).toEqual(before);

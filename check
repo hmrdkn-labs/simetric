@@ -63,16 +63,21 @@ part_secrets() {
     rc=1
   fi
 
-  # The config in git is a template: no database id, team domain or audience tag (an instance's
-  # own values live in wrangler.instance.jsonc, which is git-ignored). Only the file as it is
-  # now is scanned; old values in history are not a failure.
-  if [ -f wrangler.jsonc ]; then
-    inst=$(grep -nE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|"ACCESS_(TEAM_DOMAIN|AUD)"[[:space:]]*:[[:space:]]*"[^"]' wrangler.jsonc | cut -c1-120)
+  # The config in git holds no instance: no database id, team domain or audience tag (those live
+  # in simetric.config.json, which is git-ignored). The one id allowed is the made-up local one.
+  # Only the files as they are now are scanned; old values in history are not a failure.
+  for f in cloudflare.config.ts simetric.config.example.json; do
+    [ -f "$f" ] || continue
+    inst=$(grep -nE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|cloudflareaccess\.com"|"accessAud"[[:space:]]*:[[:space:]]*"[^"]|"databaseId"' "$f" | grep -v '00000000-0000-4000-8000-000000000000' | cut -c1-120)
     if [ -n "$inst" ]; then
-      echo "wrangler.jsonc holds an instance's values (database id, Access team domain or audience tag); they belong in wrangler.instance.jsonc:" >&2
+      echo "$f holds an instance's values (database id, Access team domain or audience tag); they belong in simetric.config.json:" >&2
       printf '%s\n' "$inst" >&2
       rc=1
     fi
+  done
+  if printf '%s\n' "$files" | grep -qx 'simetric.config.json'; then
+    echo "simetric.config.json must not be in git: it is one instance's values" >&2
+    rc=1
   fi
 
   if git rev-parse --verify -q HEAD >/dev/null; then

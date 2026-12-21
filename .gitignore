@@ -10,3 +10,5 @@ token
 wrangler.instance.jsonc
 site/screenshots/
 .private/
+simetric.config.json
+.cloudflare/
