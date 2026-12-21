@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Inlines page/ into the two generated files:
 //   src/page-html.ts        what the Worker serves (script nonce filled in per request)
 //   site/demo/index.html    the same page plus page/demo-data.js and a "Demo" banner

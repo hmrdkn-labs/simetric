@@ -4,7 +4,6 @@ node_modules/
 .dev.vars
 .dev.vars
 .dev.vars.*
-pnpm-lock.yaml
 token
 *.token
 .secrets

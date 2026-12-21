@@ -123,6 +123,9 @@ Since 2026-12-21 the Cloudflare CLI `cf` is the only tool; there is no Wrangler 
   above).
 - Build and dev server: Vite with the Cloudflare plugin (`vite.config.ts`). Tests:
   `@cloudflare/vitest-plugin` with `config: true`.
+- Runtimes, since 2026-12-21: Bun installs (`bun.lock` is the only lockfile) and runs
+  `bin/build-page`, `bin/screenshots` and the JSON helpers in `bin/simetric`. Node runs `cf`,
+  `vitest` and the page test (`node --test`), none of which start under Bun 1.4.4.
 
 ## `GET /api/series?range=1h|24h|7d|90d|all`
 

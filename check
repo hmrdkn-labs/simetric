@@ -6,7 +6,7 @@ cd "$(dirname "$0")" || exit 1
 PARTS="types test page sender secrets site docs"
 
 ensure_deps() {
-  [ -d node_modules ] || npm ci || return 1
+  [ -d node_modules ] || bun install --frozen-lockfile || return 1
 }
 
 part_types() {
@@ -22,6 +22,7 @@ part_types() {
 part_test() {
   ensure_deps || return 1
   rc=0
+  # vitest runs on Node (its own launcher): the Cloudflare test plugin does not start under Bun.
   node_modules/.bin/vitest run || rc=1
   sh test/bin-simetric.sh || rc=1
   return $rc
@@ -30,6 +31,7 @@ part_test() {
 part_page() {
   ensure_deps || return 1
   bin/build-page --check || return 1
+  # On Node: jsdom does not load under Bun.
   node --test test/page/*.test.mjs
 }
 

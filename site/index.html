@@ -156,12 +156,12 @@
 
 <section id="deploy" aria-labelledby="deploy-h">
   <h2 id="deploy-h">Deploy your own</h2>
-  <p>You need a Cloudflare account, Node.js with <code>npm</code>, <code>git</code>, and the machines you want to watch. Run every command from the repository root. The <a href="https://github.com/hmrdkn-labs/simetric#deploy-your-own">README</a> has the detail, including Cloudflare Access.</p>
+  <p>You need a Cloudflare account, <a href="https://bun.sh">Bun</a>, Node.js, <code>git</code>, and the machines you want to watch. Run every command from the repository root. The <a href="https://github.com/hmrdkn-labs/simetric#deploy-your-own">README</a> has the detail, including Cloudflare Access.</p>
   <ol class="steps">
     <li><p><strong>Clone, install, sign in.</strong></p>
 <pre><code>git clone https://github.com/hmrdkn-labs/simetric
 cd simetric
-npm ci
+bun install
 node_modules/.bin/cf auth login</code></pre></li>
     <li><p><strong>Make your own config.</strong> Your values go in a file that git ignores. In it, set a name and an address: a hostname in a zone on your account, or delete the line for a <code>workers.dev</code> address.</p>
 <pre><code>cp simetric.config.example.json simetric.config.json</code></pre></li>

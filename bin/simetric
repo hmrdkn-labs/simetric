@@ -47,12 +47,12 @@ U
 }
 
 # js <script> [arguments]: a line of JavaScript over $OUT (cf's JSON), for reading answers.
-js() { printf '%s' "$OUT" | node -e 'const out = JSON.parse(require("fs").readFileSync(0, "utf8") || "null"); '"$1" -- "$@"; }
+js() { printf '%s' "$OUT" | bun -e 'const out = JSON.parse(require("fs").readFileSync(0, "utf8") || "null"); '"$1" -- "$@"; }
 
 # setting <key>: that key of the instance file, or nothing.
 setting() {
   [ -n "$CONFIG" ] && [ -f "$CONFIG" ] || return 0
-  node -e 'const v = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]]; if (v != null) console.log(v)' "$CONFIG" "$1"
+  bun -e 'const v = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]]; if (v != null) console.log(v)' "$CONFIG" "$1"
 }
 
 # The database: a fixed made-up id locally (cf wants a UUID), else as the header says.

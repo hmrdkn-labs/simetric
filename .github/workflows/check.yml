@@ -15,10 +15,13 @@ jobs:
         with:
           # ./check secrets scans the whole history
           fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      # Node runs cf and the two test runners; Bun installs and runs the rest.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci
+      - run: bun install --frozen-lockfile
       # shellcheck is preinstalled on the runner
       - run: ./check

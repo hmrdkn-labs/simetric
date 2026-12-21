@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // bin/screenshots [--demo | --worker]
 // Writes docs/screenshots/{overview,machine}-{light,dark}-{1440,390}.png with headless Chrome.
 //   --demo    (default) the built demo page, file://site/demo/index.html, made-up data in the page
@@ -57,8 +57,6 @@ async function startWorker() {
       sql.push(`INSERT INTO samples (machine_id, ts, cpu_pct, cpu_cores, mem_used, mem_total, disk_used, disk_total) VALUES ${chunk};`);
     }
   });
-  const file = join(root, ".build", "seed.sql");
-  writeFileSync(file, sql.join("\n") + "\n");
 
   // No instance file: the Worker runs on the defaults, with the password from .dev.vars.
   const env = { ...process.env, SIMETRIC_CONFIG: join(state, "none.json"), SIMETRIC_STATE: state };
@@ -69,7 +67,8 @@ async function startWorker() {
     if (r.status !== 0) throw new Error(`cf d1 ${args.slice(0, 3).join(" ")} failed:\n${r.stdout}${r.stderr}`);
   };
   d1(["migrations", "apply", LOCAL_DB]);
-  for (let k = 0; k < sql.length; k += 5) d1(["raw", LOCAL_DB, "--sql", sql.slice(k, k + 5).join("\n")]);
+  // D1 takes at most 100 KB of SQL in one call.
+  for (let k = 0; k < sql.length; k += 2) d1(["raw", LOCAL_DB, "--sql", sql.slice(k, k + 2).join("\n")]);
 
   const dev = spawn(cf, ["dev", "--", "--port", String(PORT), "--host", "127.0.0.1", "--strictPort"],
     { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });

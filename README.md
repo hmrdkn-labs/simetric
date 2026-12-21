@@ -20,7 +20,9 @@ free plan holds about 34 machines. Numbers and arithmetic are in
 
 ## Deploy your own
 
-You need a Cloudflare account, Node.js with `npm`, `git`, and the machines you want to watch.
+You need a Cloudflare account, [Bun](https://bun.sh), Node.js, `git`, and the machines you want
+to watch. Bun installs the packages and runs simetric's own scripts; Node.js is what the
+Cloudflare CLI runs on.
 Run every command from the repository root.
 
 1. **Clone, install, sign in.**
@@ -28,11 +30,11 @@ Run every command from the repository root.
    ```sh
    git clone https://github.com/hmrdkn-labs/simetric
    cd simetric
-   npm ci
+   bun install
    node_modules/.bin/cf auth login
    ```
 
-   `cf` is the Cloudflare CLI; `npm ci` installs it. For a script or CI, use an API token
+   `cf` is the Cloudflare CLI; `bun install` installs it. For a script or CI, use an API token
    instead: `export CLOUDFLARE_API_TOKEN=...`. Give it Workers Scripts Write, Workers Routes
    Write, Account Settings Read and D1 Write. Never put a token in a file in the repository.
 
@@ -268,7 +270,7 @@ commands.
   It removes the script, the crontab line or launch agent, and the cache. It keeps
   `~/.config/simetric/`; add `--purge` to remove that too. Also revoke the machine so its token
   stops working.
-- **Update the Worker:** `git pull`, `npm ci`, `bin/simetric migrate`, then
+- **Update the Worker:** `git pull`, `bun install`, `bin/simetric migrate`, then
   `node_modules/.bin/cf deploy`.
 - **Change the retention:** set `"retentionDays"` in `simetric.config.json` and deploy.
   Lowering it deletes older minute rows at the next hourly run. Raising it only stops
