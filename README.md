@@ -20,10 +20,9 @@ free plan holds about 34 machines. Numbers and arithmetic are in
 
 ## Deploy your own
 
-You need a Cloudflare account, [Bun](https://bun.sh), Node.js, `git`, and the machines you want
-to watch. Bun installs the packages and runs simetric's own scripts; Node.js is what the
-Cloudflare CLI runs on.
-Run every command from the repository root.
+You need a Cloudflare account, [Bun](https://bun.sh), Node.js 22.19 or newer, `git`, and the
+machines you want to watch. Bun installs the packages and runs simetric's own scripts; Node.js
+is what the Cloudflare CLI runs on. Run every command from the repository root.
 
 1. **Clone, install, sign in.**
 

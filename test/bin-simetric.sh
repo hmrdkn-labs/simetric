@@ -7,6 +7,8 @@ STATE=$(mktemp -d)
 trap 'rm -rf "$STATE"' EXIT
 S=bin/simetric
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# The caller's own settings must not pick the database here.
+unset SIMETRIC_LOCAL SIMETRIC_PERSIST SIMETRIC_CONFIG SIMETRIC_DB_ID SIMETRIC_CF
 CF=node_modules/.bin/cf
 LOCAL_DB=00000000-0000-4000-8000-000000000000
 
