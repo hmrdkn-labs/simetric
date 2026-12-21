@@ -137,7 +137,7 @@
         </tr>
         <tr>
           <th scope="row">Set-up effort</th>
-          <td>A Cloudflare account, then nine steps in the README. Step 8 runs on each machine.</td>
+          <td>A Cloudflare account, then eight steps in the README. Step 7 runs on each machine.</td>
           <td>Run the hub, then add each system in the hub and run an agent on it, with Docker or a binary.</td>
           <td>Install the agent on each node. Its page is at port 19999 on the node.</td>
           <td>Install and configure three or four programs. Not measured here.</td>
@@ -158,20 +158,19 @@
   <h2 id="deploy-h">Deploy your own</h2>
   <p>You need a Cloudflare account, Node.js with <code>npm</code>, <code>git</code>, and the machines you want to watch. Run every command from the repository root. The <a href="https://github.com/hmrdkn-labs/simetric#deploy-your-own">README</a> has the detail, including Cloudflare Access.</p>
   <ol class="steps">
-    <li><p><strong>Clone, install, log in.</strong></p>
+    <li><p><strong>Clone, install, sign in.</strong></p>
 <pre><code>git clone https://github.com/hmrdkn-labs/simetric
 cd simetric
 npm ci
-node_modules/.bin/wrangler login</code></pre></li>
-    <li><p><strong>Create the database.</strong> It prints a <code>database_id</code>. Copy it.</p>
-<pre><code>node_modules/.bin/wrangler d1 create simetric</code></pre></li>
-    <li><p><strong>Make your own config.</strong> <code>wrangler.jsonc</code> holds placeholders only. Your values go in a copy that git ignores. In it, set <code>database_id</code>, then pick an address: a hostname in a zone on your account, or a <code>workers.dev</code> address.</p>
-<pre><code>cp wrangler.jsonc wrangler.instance.jsonc</code></pre></li>
+node_modules/.bin/cf auth login</code></pre></li>
+    <li><p><strong>Make your own config.</strong> Your values go in a file that git ignores. In it, set a name and an address: a hostname in a zone on your account, or delete the line for a <code>workers.dev</code> address.</p>
+<pre><code>cp simetric.config.example.json simetric.config.json</code></pre></li>
+    <li><p><strong>Say who may read the page:</strong> a password, kept in a file that git ignores, or Cloudflare Access. The README has both.</p>
+<pre><code>(umask 077; printf 'VIEW_PASSWORD=%s\n' 'choose-a-long-password' &gt; .secrets)</code></pre></li>
+    <li><p><strong>Deploy.</strong> It creates the database and prints the address.</p>
+<pre><code>node_modules/.bin/cf deploy --secrets-file .secrets</code></pre></li>
     <li><p><strong>Create the tables.</strong> Run it again after an update.</p>
 <pre><code>bin/simetric migrate</code></pre></li>
-    <li><p><strong>Say who may read the page.</strong> The page answers 503 until you choose: a password (<code>wrangler secret put VIEW_PASSWORD</code>, after step 6) or Cloudflare Access. The README has both.</p></li>
-    <li><p><strong>Deploy.</strong> It prints the address.</p>
-<pre><code>node_modules/.bin/wrangler deploy -c wrangler.instance.jsonc</code></pre></li>
     <li><p><strong>Add a machine.</strong> It prints a token, once.</p>
 <pre><code>bin/simetric machine add laptop</code></pre></li>
     <li><p><strong>Install the sender on that machine,</strong> as the plain user, with no <code>sudo</code>. It asks for the token; paste it. Typing is hidden.</p>

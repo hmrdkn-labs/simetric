@@ -10,7 +10,13 @@ ensure_deps() {
 }
 
 part_types() {
-  ensure_deps && node_modules/.bin/tsc --noEmit
+  ensure_deps && node_modules/.bin/tsc --noEmit || return 1
+  # The Worker builds from the config alone: no instance file, nothing uploaded, no sign-in.
+  out=$(SIMETRIC_CONFIG=/nonexistent/simetric.config.json node_modules/.bin/cf deploy --dry-run 2>&1) || {
+    printf '%s\n' "$out" >&2
+    echo "cf deploy --dry-run failed: the Worker does not build from cloudflare.config.ts" >&2
+    return 1
+  }
 }
 
 part_test() {
@@ -56,7 +62,7 @@ part_secrets() {
     rc=1
   fi
 
-  bad=$(printf '%s\n' "$files" | grep -E '(^|/)(\.dev\.vars[^/]*|\.env[^/]*|tokens?|[^/]*\.token|[^/]*\.pem|[^/]*\.key|id_(rsa|ed25519|ecdsa)[^/]*)$')
+  bad=$(printf '%s\n' "$files" | grep -E '(^|/)(\.dev\.vars[^/]*|\.env[^/]*|\.secrets[^/]*|tokens?|[^/]*\.token|[^/]*\.pem|[^/]*\.key|id_(rsa|ed25519|ecdsa)[^/]*)$')
   if [ -n "$bad" ]; then
     echo "files that must not be in git:" >&2
     printf '%s\n' "$bad" >&2
@@ -87,7 +93,7 @@ part_secrets() {
       printf '%s\n' "$hist" >&2
       rc=1
     fi
-    histfiles=$(git log --all --name-only --pretty=format: | sort -u | grep -E '(^|/)(\.dev\.vars[^/]*|\.env[^/]*|tokens?|[^/]*\.token|[^/]*\.pem|[^/]*\.key|id_(rsa|ed25519|ecdsa)[^/]*)$')
+    histfiles=$(git log --all --name-only --pretty=format: | sort -u | grep -E '(^|/)(\.dev\.vars[^/]*|\.env[^/]*|\.secrets[^/]*|tokens?|[^/]*\.token|[^/]*\.pem|[^/]*\.key|id_(rsa|ed25519|ecdsa)[^/]*)$')
     if [ -n "$histfiles" ]; then
       echo "secret files in git history:" >&2
       printf '%s\n' "$histfiles" >&2

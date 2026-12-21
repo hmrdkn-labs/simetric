@@ -67,7 +67,7 @@ db() {
   [ -z "$DB" ] || return 0
   dbname=$(setting name)
   dbname=${dbname:-simetric}
-  OUT=$("$CF" d1 list --name "$dbname" --fields uuid,name) || { printf '%s\n' "$OUT" >&2; die "cf failed"; }
+  OUT=$("$CF" d1 list --name "$dbname" --fields uuid,name 2>/dev/null) || die "cf d1 list failed; are you signed in? (cf auth whoami)"
   DB=$(js 'const m = (out || []).filter((d) => d.name === process.argv[2]); if (m.length === 1) console.log(m[0].uuid)' "$dbname")
   [ -n "$DB" ] || die "no single D1 database named '$dbname' on this account; deploy first, or set SIMETRIC_DB_ID"
 }

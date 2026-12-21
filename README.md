@@ -23,75 +23,77 @@ free plan holds about 34 machines. Numbers and arithmetic are in
 You need a Cloudflare account, Node.js with `npm`, `git`, and the machines you want to watch.
 Run every command from the repository root.
 
-1. **Clone, install, log in.**
+1. **Clone, install, sign in.**
 
    ```sh
    git clone https://github.com/hmrdkn-labs/simetric
    cd simetric
    npm ci
-   node_modules/.bin/wrangler login
+   node_modules/.bin/cf auth login
    ```
 
-   For a script or CI, use an API token instead: `export CLOUDFLARE_API_TOKEN=...`. Give it
-   Workers Scripts Write, Workers Routes Write, Account Settings Read and D1 Write. Never put a
-   token in a file in the repository.
+   `cf` is the Cloudflare CLI; `npm ci` installs it. For a script or CI, use an API token
+   instead: `export CLOUDFLARE_API_TOKEN=...`. Give it Workers Scripts Write, Workers Routes
+   Write, Account Settings Read and D1 Write. Never put a token in a file in the repository.
 
-2. **Create the database.**
+2. **Make your own config.** Your values go in a file that git ignores:
 
    ```sh
-   node_modules/.bin/wrangler d1 create simetric
+   cp simetric.config.example.json simetric.config.json
    ```
 
-   It prints a `database_id`. Copy it.
+   In `simetric.config.json`:
 
-3. **Make your own config.** `wrangler.jsonc` holds placeholders only. Your values go in a copy
-   that git ignores:
+   - `name`: the Worker's name and the database's name. Keep `simetric` unless it is taken.
+   - `domain`: a hostname in a zone on your Cloudflare account, such as `metrics.example.com`.
+     Delete the line to get a `workers.dev` address instead.
+   - `accessTeamDomain` and `accessAud`: leave empty unless you use Cloudflare Access (step 3).
 
-   ```sh
-   cp wrangler.jsonc wrangler.instance.jsonc
-   ```
+3. **Say who may read the page.** The page and `/api/*` are closed to everyone else.
 
-   In `wrangler.instance.jsonc`, set `database_id` to the id from step 2. Then pick an address:
-
-   - A hostname in a zone on your Cloudflare account: set `"routes": [{ "pattern": "metrics.example.com", "custom_domain": true }]` and keep `"workers_dev": false`.
-   - A `workers.dev` address: set `"workers_dev": true` and delete the `routes` line.
-
-4. **Create the tables.** `bin/simetric` uses `wrangler.instance.jsonc` when it exists.
+   *A password.* Put it in a file named `.secrets`, which git ignores, readable only by you:
 
    ```sh
-   bin/simetric migrate
-   ```
-
-   Run it again after an update; it applies only what is new.
-
-5. **Say who may read the page.** The page and `/api/*` answer 503 until you choose.
-
-   *A password.* After step 6 (the Worker must exist first):
-
-   ```sh
-   node_modules/.bin/wrangler secret put VIEW_PASSWORD
+   (umask 077; printf 'VIEW_PASSWORD=%s\n' 'choose-a-long-password' > .secrets)
    ```
 
    The browser asks for HTTP Basic sign-in; the user name can be anything.
 
    *Cloudflare Access.* In the dashboard, under Zero Trust > Access controls > Applications,
    add a self-hosted application for your hostname with a policy that allows only the people
-   you choose. Put its team domain (`<team>.cloudflareaccess.com`) in `ACCESS_TEAM_DOMAIN` and
-   its Application Audience (AUD) tag in `ACCESS_AUD`, both in `wrangler.instance.jsonc`. Add a
+   you choose. Put its team domain (`<team>.cloudflareaccess.com`) in `accessTeamDomain` and
+   its Application Audience (AUD) tag in `accessAud`, both in `simetric.config.json`. Add a
    second application for the path `/v1/` on the same hostname with a Bypass policy for
    Everyone: senders carry a token, not an Access login, and the Worker checks that token on
-   every request. When both Access and a password are set, Access is used.
+   every request. With both Access values set, the password is not used and no `.secrets` file
+   is needed.
 
-6. **Deploy.**
+4. **Deploy.** With a password:
 
    ```sh
-   node_modules/.bin/wrangler deploy -c wrangler.instance.jsonc
+   node_modules/.bin/cf deploy --secrets-file .secrets
    ```
 
-   It prints the address. If you chose the password, run the `secret put` command from step 5
-   now.
+   With Cloudflare Access:
 
-7. **Add a machine.** Names are 1 to 63 characters of `a-z`, `0-9` and `-`.
+   ```sh
+   node_modules/.bin/cf deploy
+   ```
+
+   The first deploy creates the D1 database (named as `name`) and prints the address. Later
+   deploys keep the password, so plain `cf deploy` is enough; to change the password, edit
+   `.secrets` and deploy with `--secrets-file` again.
+
+5. **Create the tables.**
+
+   ```sh
+   bin/simetric migrate
+   ```
+
+   Run it again after an update; it applies only what is new. `bin/simetric` finds the database
+   by the `name` in `simetric.config.json`.
+
+6. **Add a machine.** Names are 1 to 63 characters of `a-z`, `0-9` and `-`.
 
    ```sh
    bin/simetric machine add laptop
@@ -99,7 +101,7 @@ Run every command from the repository root.
 
    It prints a token, once. Only its hash is stored.
 
-8. **Install the sender on that machine.** Run this on the machine, as the plain user (no
+7. **Install the sender on that machine.** Run this on the machine, as the plain user (no
    `sudo`). It asks for the token; paste it. Typing is hidden.
 
    ```sh
@@ -121,7 +123,7 @@ Run every command from the repository root.
    On a Mac with nobody logged in at the screen, the launch agent cannot be loaded. The
    installer says so and prints the `launchctl bootstrap` command to run later.
 
-9. **Check.** Wait two or three minutes, then:
+8. **Check.** Wait two or three minutes, then:
 
    ```sh
    bin/simetric report
@@ -253,7 +255,7 @@ commands.
 - **Revoke a machine:** `bin/simetric machine revoke laptop`. Its next sample gets 401. Other
   machines are not affected. Its samples stay.
 - **New token for a machine:** revoke it, run `bin/simetric machine add laptop` again (it keeps
-  its samples), then install again with the token piped in (the second form in step 8). Given a
+  its samples), then install again with the token piped in (the second form in step 7). Given a
   token on standard input, the installer replaces the token file. `machine add` refuses a name
   that is live.
 - **Remove the sender from a machine:** download the installer and run it with `--remove`:
@@ -266,9 +268,9 @@ commands.
   It removes the script, the crontab line or launch agent, and the cache. It keeps
   `~/.config/simetric/`; add `--purge` to remove that too. Also revoke the machine so its token
   stops working.
-- **Update the Worker:** `git pull`, `bin/simetric migrate`, then
-  `node_modules/.bin/wrangler deploy -c wrangler.instance.jsonc`.
-- **Change the retention:** edit `RETENTION_DAYS` in `wrangler.instance.jsonc` and deploy.
+- **Update the Worker:** `git pull`, `npm ci`, `bin/simetric migrate`, then
+  `node_modules/.bin/cf deploy`.
+- **Change the retention:** set `"retentionDays"` in `simetric.config.json` and deploy.
   Lowering it deletes older minute rows at the next hourly run. Raising it only stops
   deleting; rows already deleted do not come back.
 - **`~/.cache/simetric/last-error`:** the sender writes one line here (time and reason) when a
@@ -309,9 +311,9 @@ One run takes at most about 20 seconds. The sender uses `curl`, or `wget` when t
   script and the Worker's own `/api`.
 - With a BusyBox `wget` (no `curl`), the token is visible in the process list for the second the
   request takes. With `curl` or GNU `wget` it is not.
-- Do not commit `wrangler.instance.jsonc`, `.dev.vars` or a token file. They are git-ignored,
-  and `./check secrets` looks for them and for database ids and Access values in
-  `wrangler.jsonc`.
+- Do not commit `simetric.config.json`, `.secrets`, `.dev.vars` or a token file. They are
+  git-ignored, and `./check secrets` looks for them and for database ids and Access values in
+  `cloudflare.config.ts`.
 
 ## Development
 
@@ -320,24 +322,28 @@ push and pull request. Parts, in order:
 
 | Part | What it does |
 |---|---|
-| `types` | `tsc --noEmit` on the Worker |
+| `types` | `tsc --noEmit` on the Worker, and `cf deploy --dry-run` (builds it, uploads nothing) |
 | `test` | the Worker's tests (in the Workers runtime, locally) and the `bin/simetric` test |
 | `page` | the generated page files are current, and the page renders the demo data in a headless DOM |
 | `sender` | `sh -n` and `shellcheck` (if installed) on the scripts, and the sender's and installer's tests with fake `/proc` input |
-| `secrets` | no token-shaped strings or secret files in git, history included; no instance values in `wrangler.jsonc` |
+| `secrets` | no token-shaped strings or secret files in git, history included; no instance values in `cloudflare.config.ts` |
 | `site` | `site/` loads nothing from another site |
 | `docs` | every command named in the rule tables of `SPEC.md` exists |
 
 To run the Worker on your machine, on a port other than the default 8787:
 
 ```sh
-node_modules/.bin/wrangler dev --port 8799
+node_modules/.bin/cf dev -- --port 8799
 ```
 
 Local runs use a local database, not the remote one. Create its tables with
 `SIMETRIC_LOCAL=1 bin/simetric migrate`, and put `VIEW_PASSWORD=something` in a `.dev.vars`
 file (it is git-ignored) to open the page. `SIMETRIC_LOCAL=1 bin/simetric machine list` then
-reads the local database. `SIMETRIC_CONFIG=<file>` picks another wrangler config.
+reads the local database. `SIMETRIC_CONFIG=<file>` picks another instance file than
+`simetric.config.json`.
+
+The Worker is described in `cloudflare.config.ts` and built by Vite (`vite.config.ts`); there
+is no Wrangler in this repository.
 
 `SPEC.md` says what is built and which command checks each rule.
 

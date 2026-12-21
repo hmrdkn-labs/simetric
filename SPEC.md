@@ -26,7 +26,7 @@ build reports are kept out of this repository. Slice 1 was accepted on 2026-12-2
   `samples(machine_id, ts, cpu_pct, cpu_cores, mem_used, mem_total, disk_used, disk_total)` keyed
   by `(machine_id, ts)`; `hourly` with the same columns as averages. Only the SHA-256 of a token
   is stored.
-- **`bin/simetric`** (shell, wraps `wrangler d1 execute`): `machine add <name>` prints a new
+- **`bin/simetric`** (shell, wraps the Cloudflare CLI's D1 commands): `machine add <name>` prints a new
   token once; `machine revoke <name>`; `machine list`; `report` prints, per machine, rows, first
   and last sample, and the largest gap in a time window, plus the database size.
   There is no admin endpoint on the Worker.
@@ -52,8 +52,7 @@ build reports are kept out of this repository. Slice 1 was accepted on 2026-12-2
 ## 2. Dika's instance
 
 - Worker `simetric`, D1 database `simetric`, at `simetric.hamardikan.com`, `workers.dev` address
-  off. Wrangler is given `CLOUDFLARE_API_TOKEN=$(~/.local/bin/cf-oauth-token)`; never
-  `wrangler login`; local dev not on port 8787.
+  off. Deployed with the `cf` CLI on its own sign-in (section 10); local dev not on port 8787.
 - Reading is behind Cloudflare Access, allowing only Dika's email, with `/v1/` let through to the
   Worker's own token check. If the login on home-mbp cannot create an Access application, the
   instance uses `VIEW_PASSWORD` instead (kept in a mode-600 file on home-mbp, not in git) and the
@@ -72,8 +71,8 @@ dashboard builder, making the repo public, changing `bin/infra-status`.
 
 | Default | Built as | To change it |
 |---|---|---|
-| Retention | Minute rows 90 days, hourly averages forever | `RETENTION_DAYS` in `wrangler.jsonc`. The first deletion is 90 days away. |
-| Address | `simetric.hamardikan.com` | The route in `wrangler.jsonc`. |
+| Retention | Minute rows 90 days, hourly averages forever | `retentionDays` in `simetric.config.json`. The first deletion is 90 days away. |
+| Address | `simetric.hamardikan.com` | `domain` in `simetric.config.json`. |
 | Who can open the page | Cloudflare Access, his email only; password for copies without Access | Section 1. |
 | Licence | MIT, in `LICENSE`; the repo stays private until he publishes | Replace the file. |
 
@@ -167,10 +166,9 @@ arrived. So the page says **reporting**, not uptime.
 
 ### 9.3 Launch as a product
 
-- **The repo holds no instance.** `wrangler.jsonc` in git has placeholders only. Dika's values
-  move to `wrangler.instance.jsonc`, git-ignored, used with `wrangler deploy -c`. README step 6
-  loses its "empty the author's values first". (The values stay in git history; none is a
-  secret.)
+- **The repo holds no instance.** The config in git has no instance's values. Dika's values
+  live in a git-ignored file (`simetric.config.json` since section 10). (The first values stay
+  in git history; none is a secret.)
 - **README opens as a product page:** one sentence, a screenshot of the page (light and dark),
   what it costs, then "Deploy your own" in the fewest steps that were actually run. A "Deploy to
   Cloudflare" button goes in only if a real run of it produced a working copy; otherwise it is
@@ -207,7 +205,29 @@ arrived. So the page says **reporting**, not uptime.
 | The hourly run stores `n` and the three maxima; the migration refills old hourly rows and changes nothing when run twice. | Example | Test | `./check test` |
 | `/api/series` returns, per machine, state, points with minimum and maximum where averaged, reporting segments and the range's share. | Example | Test | `./check test` |
 | The page's script parses and renders the demo data without an error, overview and machine view. | Example | Test in a headless DOM or browser | `./check page` |
-| `wrangler.jsonc` in git holds no database id, team domain or audience tag. | Pattern | Scan | `./check secrets` |
+| The config in git holds no database id, team domain or audience tag. | Pattern | Scan | `./check secrets` |
 | The installer takes the token from standard input, never from an argument. | Example | Test | `./check sender` |
 | The landing page and demo load nothing from another site. | Pattern | Scan | `./check site` |
 | The page answers the three questions at a glance, in light and dark, on a laptop and a phone. | Judgment | Screenshots in `docs/screenshots/`, reviewed by the main agent, then Dika | none |
+
+## 10. Slice 3: the `cf` CLI instead of Wrangler
+
+Decided by Dika on 2026-12-21: Cloudflare work uses the `cf` CLI, and simetric moves first.
+Where sections 1 to 9 say Wrangler or `wrangler.jsonc`, this section replaces it.
+
+- **One tool.** `cf` deploys, runs the dev server, applies D1 migrations and runs the SQL behind
+  `bin/simetric`. Wrangler is not a dependency: the build is Vite with the Cloudflare plugin,
+  the tests use `@cloudflare/vitest-plugin`.
+- **Config.** `cloudflare.config.ts` describes the Worker (the hourly schedule, the D1 binding,
+  the variables, the password secret). It holds no instance: each copy's values are in
+  `simetric.config.json`, git-ignored. Retention and address are changed there.
+- **A stranger's steps are fewer.** `cf deploy` creates the D1 database by name, so there is no
+  id to copy. The password goes in with the first deploy, from a git-ignored file
+  (`cf deploy --secrets-file .secrets`), never on a command line.
+- **Nothing in the Worker's behaviour changes,** and no table changes.
+
+| Rule | Question type | Method | Command |
+|---|---|---|---|
+| The Worker builds from `cloudflare.config.ts` with no instance file present. | Example | `cf deploy --dry-run` | `./check types` |
+| `bin/simetric` picks the database by `SIMETRIC_DB_ID`, then `databaseId`, then exact name. | Example | Test with a recording stand-in for `cf` | `./check test` |
+| The config in git holds no database id, team domain or audience tag, and `simetric.config.json` is not in git. | Pattern | Scan | `./check secrets` |

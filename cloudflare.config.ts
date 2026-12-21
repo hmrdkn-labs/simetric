@@ -11,7 +11,7 @@ interface Instance {
   domain?: string;
   /** An existing D1 database's id. Without it `cf deploy` finds the database by name, or creates it. */
   databaseId?: string;
-  /** Cloudflare Access: your team domain, e.g. "myteam.cloudflareaccess.com". */
+  /** Cloudflare Access: your team domain, <team>.cloudflareaccess.com */
   accessTeamDomain?: string;
   /** Cloudflare Access: the application's AUD tag. */
   accessAud?: string;

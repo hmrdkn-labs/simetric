@@ -43,9 +43,8 @@ Content-Type: application/json
 
 ## `bin/simetric`
 
-Run from the repo root. It calls `wrangler d1 execute DB --remote` (the binding name, so it works
-on whatever database `wrangler.jsonc` points at) and expects `CLOUDFLARE_API_TOKEN` in the
-environment when wrangler needs it.
+Run from the repo root. It calls `cf d1 raw <database id>` and uses `cf`'s own sign-in, or
+`CLOUDFLARE_API_TOKEN` when that is set. How it picks the database is under "Instance config".
 
 - `machine add <name>`: prints the new token, and nothing else, on stdout (so it can be piped
   straight into a file on the machine); everything else goes to stderr. New name: inserts.
@@ -91,8 +90,8 @@ only maxima, 9.1 asks for a band "from the minimum to the maximum"; both cannot 
 
 ## Tables and migrations
 
-- `schema.sql` is replaced by `migrations/` (wrangler's own D1 migrations, which record what ran
-  in the table `d1_migrations`, so applying twice changes nothing):
+- `schema.sql` is replaced by `migrations/` (D1 migrations, which record what ran in the table
+  `d1_migrations`, so applying twice changes nothing):
   - `migrations/0001_init.sql`: the former `schema.sql`, unchanged (`CREATE TABLE IF NOT EXISTS`,
     so it is harmless on a database made from `schema.sql`).
   - `migrations/0002_reporting.sql`: `ALTER TABLE hourly ADD COLUMN` for `n INTEGER NOT NULL
@@ -100,18 +99,30 @@ only maxima, 9.1 asks for a band "from the minimum to the maximum"; both cannot 
     nullable, percent 0 to 100), then one `UPDATE hourly` that refills all seven from the minute
     rows of the same machine and hour. A row whose minute rows are gone keeps `n = 0` and nulls;
     readers use `COALESCE(x_max, the row's average)`. No `DELETE`, no `DROP`, no table rebuild.
-- Applied with `wrangler d1 migrations apply DB --remote [-c <config>]` (`bin/simetric migrate`
+- Applied with `cf d1 migrations apply <database id> --dir migrations` (`bin/simetric migrate`
   wraps it). In tests with `applyD1Migrations` from `cloudflare:test`.
 - `hourly.n` = minute rows in that hour (1 to 60). The hourly run writes all seven new columns.
 
 ## Instance config
 
-- `wrangler.jsonc` in git: placeholders only (`database_id` `"REPLACE-WITH-YOUR-D1-DATABASE-ID"`,
-  empty `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`, route pattern `"simetric.example.com"`).
-- A copy's own values live in `wrangler.instance.jsonc` (git-ignored, beside `wrangler.jsonc`):
-  `cp wrangler.jsonc wrangler.instance.jsonc`, fill in, `wrangler deploy -c wrangler.instance.jsonc`.
-- `bin/simetric` passes `-c "$SIMETRIC_CONFIG"` if set, else `-c wrangler.instance.jsonc` if that
-  file exists, else nothing. New subcommand `bin/simetric migrate` (the apply command above).
+Since 2026-12-21 the Cloudflare CLI `cf` is the only tool; there is no Wrangler in the repo.
+
+- `cloudflare.config.ts` in git describes the Worker and holds no instance: it reads a copy's
+  own values from `simetric.config.json` (git-ignored; `SIMETRIC_CONFIG=<file>` picks another).
+  Keys, all optional: `name` (Worker and database, default `simetric`), `domain` (none:
+  `workers.dev`), `databaseId`, `accessTeamDomain`, `accessAud`, `retentionDays`.
+  `simetric.config.example.json` is the copy to start from.
+- Modes: `test` ignores the instance file; `development` (`cf dev`) binds the local database
+  with the fixed id `00000000-0000-4000-8000-000000000000`, the one `SIMETRIC_LOCAL=1
+  bin/simetric` fills.
+- `VIEW_PASSWORD` is declared as a required secret only when the two Access values are not both
+  set. A first deploy then needs `cf deploy --secrets-file .secrets`; later deploys keep it.
+- `cf deploy` creates the D1 database by name when no `databaseId` is given.
+- `bin/simetric` picks the database as: `SIMETRIC_DB_ID`, else `databaseId`, else the one D1
+  database whose name is exactly `name`. Subcommand `bin/simetric migrate` (the apply command
+  above).
+- Build and dev server: Vite with the Cloudflare plugin (`vite.config.ts`). Tests:
+  `@cloudflare/vitest-plugin` with `config: true`.
 
 ## `GET /api/series?range=1h|24h|7d|90d|all`
 
@@ -212,8 +223,9 @@ Parts, in this order: `types test page sender secrets site docs`.
   and fails on any script error, on an empty chart, and unless the overview shows the status
   sentence and five rows and the machine view shows three charts, the reporting bar and the
   average and peak figures.
-- `secrets` also fails when `wrangler.jsonc` holds a D1 database id (a UUID), a non-empty
-  `ACCESS_TEAM_DOMAIN` or a non-empty `ACCESS_AUD`.
+- `secrets` also fails when `cloudflare.config.ts` or `simetric.config.example.json` holds a D1
+  database id (a UUID other than the fixed local one), a team domain or an audience tag, or when
+  `simetric.config.json` is in git.
 - `site`: every `src`, `href` (stylesheets, scripts, images, fonts, icons), `url(…)`, `@import`,
   `fetch(` and `<form action>` in `site/**` is relative; only plain `<a href>` links may leave.
 - `docs` reads the rule tables under both `## 7.` and `### 9.5`.

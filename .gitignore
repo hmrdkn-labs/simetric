@@ -7,7 +7,7 @@ node_modules/
 pnpm-lock.yaml
 token
 *.token
-wrangler.instance.jsonc
+.secrets
 site/screenshots/
 .private/
 simetric.config.json
