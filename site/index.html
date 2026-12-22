@@ -40,6 +40,7 @@
     <p class="sentence bad" id="sentence"><span class="who silent">nas</span> has not reported for 3&nbsp;h 14&nbsp;min</p>
     <div class="bench" id="bench">
     <p class="play" id="play"><span class="move">Move the light.</span> <span>Stop a machine.</span></p>
+    <button type="button" class="skip-time" id="skip" hidden>Skip</button>
     <canvas class="lamp" id="lamp" width="11" height="11" aria-hidden="true"></canvas>
     <ul class="machines" id="machines">
       <li data-machine="db-1" data-state="reporting">
@@ -91,7 +92,6 @@
     </div>
     <div class="under">
       <p class="hint" id="hint" hidden>Stop a machine, or start it again. Time then runs fast: four minutes a second.</p>
-      <button type="button" class="skip-time" id="skip" hidden>Skip</button>
       <p class="made-up">Made-up machines.</p>
     </div>
     <p class="sr" id="spoken" role="status"></p>

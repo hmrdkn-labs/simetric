@@ -375,7 +375,7 @@
   }
 
   function drawLamp() {
-    var at = held || { x: bench.clientWidth - (stacked.matches ? 12 : 18) - (HOME - sway) / (2 * HOME) * bench.clientWidth * 0.4, y: stacked.matches ? 10 : 20 };
+    var at = held || { x: bench.clientWidth - (stacked.matches ? 12 : 18) - (HOME - sway) / (2 * HOME) * bench.clientWidth * 0.4, y: (stacked.matches ? 12 : 20) + 56 * Math.sqrt((HOME - sway) / (2 * HOME)) }; // the nudge goes round under the words
     lamp.style.transform = "translate(" + at.x + "px," + at.y + "px)";
   }
   function paintAll(now) {
