@@ -558,7 +558,7 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
     var parts = [bad.length + " machines are not reporting: "];
     var used = parts[0].length, i = 0, max = narrow ? 72 : 88;
     // a list that may be cut short names the silent ones first
-    if (bad.length > 2) bad.sort(function (a, b) { return (b.state === "silent") - (a.state === "silent"); });
+    bad.sort(function (a, b) { return (b.state === "silent") - (a.state === "silent"); });
     for (; i < bad.length; i++) {
       var n = name(bad[i]);
       var rest = bad[i].last ? " for " + dur(d.now - bad[i].last.ts) : " (no sample yet)";
@@ -856,7 +856,7 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
     return a;
   }
   // not reporting first, revoked last, then by name
-  function rank(m) { return m.state === "revoked" ? 2 : m.state === "reporting" ? 1 : 0; }
+  function rank(m) { return m.state === "silent" ? 0 : m.state === "reporting" ? 2 : m.state === "revoked" ? 3 : 1; }
   function inOrder(ms) {
     if (!order || ms.length !== order.size || !ms.every(function (m) { return order.has(m.name); })) {
       order = new Map(ms.slice().sort(function (a, b) {

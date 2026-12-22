@@ -116,14 +116,14 @@ test("every range draws in both views", async () => {
   } finally { p.close(); }
 });
 
-test("overview: not-reporting machines first, then by name; machines named in the sentence", async () => {
+test("overview: silent first, then late, then by name; machines named in the sentence", async () => {
   const p = open(workerHtml, demoSource);
   try {
     await until(() => p.doc.querySelectorAll("#main a.row").length, "rows");
     const names = [...p.doc.querySelectorAll("a.row .name")].map((e) => e.textContent);
-    assert.deepEqual(names, ["laptop", "nas", "db-1", "edge", "web-1"]);
+    assert.deepEqual(names, ["nas", "laptop", "db-1", "edge", "web-1"]);
     const s = p.doc.querySelector("#sentence .txt").textContent;
-    assert.match(s, /2 machines are not reporting: laptop for \d+\s+min, nas for /);
+    assert.match(s, /2 machines are not reporting: nas for .+, laptop for \d+\s+min/);
   } finally { p.close(); }
 });
 
@@ -158,10 +158,10 @@ test("overview: a refresh keeps the order of the rows; hiding the page sorts the
     gone = true;
     visibility(false);
     await until(() => /^3 machines/.test(p.doc.querySelector("#sentence .txt").textContent), "state answer");
-    assert.deepEqual(names(), ["laptop", "nas", "db-1", "edge", "web-1"]);
+    assert.deepEqual(names(), ["nas", "laptop", "db-1", "edge", "web-1"]);
     visibility(true);
     visibility(false);
-    await until(() => names()[2] === "web-1", "sorted again");
+    await until(() => names().slice(0, 3).join() === "nas,web-1,laptop", "sorted again");
   } finally { p.close(); }
 });
 
