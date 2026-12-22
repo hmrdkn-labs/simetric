@@ -7,6 +7,8 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' fill='%23f3f3ef'/%3E%3Cpath fill='%2316161a' d='M2 2h4v4H2zM10 2h4v4h-4zM18 2h4v4h-4zM6 6h4v4H6zM14 6h4v4h-4zM22 6h4v4h-4zM2 10h4v4H2zM10 10h4v4h-4zM18 10h4v4h-4zM6 14h4v4H6zM14 14h4v4h-4zM2 18h4v4H2zM10 18h4v4h-4zM6 22h4v4H6z'/%3E%3C/svg%3E">
 <meta name="description" content="CPU, memory and disk for a handful of machines, once a minute, on one page. Free and open source, on your own Cloudflare account, with no server to run.">
 <link rel="preload" href="departure-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="manual-serif-regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="manual-serif-bold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="site.css">
 <script>document.documentElement.className = "js";</script>
 </head>
@@ -38,8 +40,8 @@
     <ul class="machines" id="machines">
       <li data-machine="db-1" data-state="reporting">
         <span class="art"><picture>
-          <source media="(max-width: 799px) and (prefers-color-scheme: dark)" srcset="still/db-1-narrow-dark.png">
-          <source media="(max-width: 799px)" srcset="still/db-1-narrow-light.png">
+          <source media="(max-width: 599px) and (prefers-color-scheme: dark)" srcset="still/db-1-narrow-dark.png">
+          <source media="(max-width: 599px)" srcset="still/db-1-narrow-light.png">
           <source media="(prefers-color-scheme: dark)" srcset="still/db-1-wide-dark.png">
           <img src="still/db-1-wide-light.png" alt="">
         </picture></span>
@@ -47,8 +49,8 @@
       </li>
       <li data-machine="edge" data-state="reporting">
         <span class="art"><picture>
-          <source media="(max-width: 799px) and (prefers-color-scheme: dark)" srcset="still/edge-narrow-dark.png">
-          <source media="(max-width: 799px)" srcset="still/edge-narrow-light.png">
+          <source media="(max-width: 599px) and (prefers-color-scheme: dark)" srcset="still/edge-narrow-dark.png">
+          <source media="(max-width: 599px)" srcset="still/edge-narrow-light.png">
           <source media="(prefers-color-scheme: dark)" srcset="still/edge-wide-dark.png">
           <img src="still/edge-wide-light.png" alt="">
         </picture></span>
@@ -56,8 +58,8 @@
       </li>
       <li data-machine="laptop" data-state="reporting">
         <span class="art"><picture>
-          <source media="(max-width: 799px) and (prefers-color-scheme: dark)" srcset="still/laptop-narrow-dark.png">
-          <source media="(max-width: 799px)" srcset="still/laptop-narrow-light.png">
+          <source media="(max-width: 599px) and (prefers-color-scheme: dark)" srcset="still/laptop-narrow-dark.png">
+          <source media="(max-width: 599px)" srcset="still/laptop-narrow-light.png">
           <source media="(prefers-color-scheme: dark)" srcset="still/laptop-wide-dark.png">
           <img src="still/laptop-wide-light.png" alt="">
         </picture></span>
@@ -65,8 +67,8 @@
       </li>
       <li data-machine="nas" data-state="silent">
         <span class="art"><picture>
-          <source media="(max-width: 799px) and (prefers-color-scheme: dark)" srcset="still/nas-narrow-dark.png">
-          <source media="(max-width: 799px)" srcset="still/nas-narrow-light.png">
+          <source media="(max-width: 599px) and (prefers-color-scheme: dark)" srcset="still/nas-narrow-dark.png">
+          <source media="(max-width: 599px)" srcset="still/nas-narrow-light.png">
           <source media="(prefers-color-scheme: dark)" srcset="still/nas-wide-dark.png">
           <img src="still/nas-wide-light.png" alt="">
         </picture></span>
@@ -74,16 +76,19 @@
       </li>
       <li data-machine="web-1" data-state="reporting">
         <span class="art"><picture>
-          <source media="(max-width: 799px) and (prefers-color-scheme: dark)" srcset="still/web-1-narrow-dark.png">
-          <source media="(max-width: 799px)" srcset="still/web-1-narrow-light.png">
+          <source media="(max-width: 599px) and (prefers-color-scheme: dark)" srcset="still/web-1-narrow-dark.png">
+          <source media="(max-width: 599px)" srcset="still/web-1-narrow-light.png">
           <source media="(prefers-color-scheme: dark)" srcset="still/web-1-wide-dark.png">
           <img src="still/web-1-wide-light.png" alt="">
         </picture></span>
         <span class="name">web-1</span> <span class="state">reporting</span> <span class="share"><b>100%</b> of last 24 h</span>
       </li>
     </ul>
-    <p class="hint" id="hint" hidden>Stop a machine, or start it again. Time then runs fast: four minutes a second. <button type="button" id="skip" hidden>Skip</button></p>
-    <p class="made-up">Made-up machines.</p>
+    <div class="under">
+      <p class="hint" id="hint" hidden>Stop a machine, or start it again. Time then runs fast: four minutes a second.</p>
+      <button type="button" class="skip-time" id="skip" hidden>Skip</button>
+      <p class="made-up">Made-up machines.</p>
+    </div>
     <p class="sr" id="spoken" role="status"></p>
   </div>
 </section>
@@ -112,6 +117,8 @@
       <h3>What happened before it stopped</h3>
       <p>Open a machine for CPU, memory and disk on one time axis. A short spike stays visible, even over 90 days.</p>
       <picture>
+        <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="screenshots/machine-dark-390.png" width="780" height="2406">
+        <source media="(max-width: 700px)" srcset="screenshots/machine-light-390.png" width="780" height="2406">
         <source media="(prefers-color-scheme: dark)" srcset="screenshots/machine-dark-1440.png">
         <img src="screenshots/machine-light-1440.png" width="1440" height="998" loading="lazy" alt="The page for one machine, web-1: a bar of how much of the last 7 days it reported, 95.5%, and three charts on one time axis for CPU, memory and disk.">
       </picture>
@@ -125,7 +132,7 @@
 
 <section id="cost" class="wrap" aria-labelledby="cost-h">
   <h2 id="cost-h">It costs nothing for five machines</h2>
-  <p>That is on Cloudflare's free plan, which holds about 34 machines. Five machines, one sample a minute each, use about 7% of the free daily requests and about 15% of the free daily rows written.</p>
+  <p>That is on Cloudflare's free plan, which holds about 34 machines. Five machines, one sample a minute each, use about 7% of the free daily requests and about 15% of the free daily rows written. One page left open all day reads at most about a fifth of the free daily rows read.</p>
   <p>Allowances change. The arithmetic and the links to Cloudflare's prices are in <a href="https://github.com/hmrdkn-labs/simetric#size-and-price">Size and price</a>.</p>
 </section>
 

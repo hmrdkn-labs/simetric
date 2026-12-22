@@ -198,8 +198,9 @@
   var skip = document.getElementById("skip");
   var reduced = matchMedia("(prefers-reduced-motion: reduce)");
   var scheme = matchMedia("(prefers-color-scheme: dark)");
-  var narrow = matchMedia("(max-width: 799px)");
-  var colour = {}, particles = [], frame = 0, last = 0, entering = 0, seen = true;
+  var narrow = matchMedia("(max-width: 599px)"); // small drawings
+  var stacked = matchMedia("(max-width: 899px)"); // two rows of machines
+  var colour = {}, pressed = null, particles = [], frame = 0, entering = 0, seen = true;
 
   var cells = Array.from(document.querySelectorAll("#machines li"), function (li) {
     var name = li.dataset.machine, b = document.createElement("button");
@@ -209,11 +210,12 @@
     var canvas = document.createElement("canvas");
     canvas.setAttribute("aria-hidden", "true");
     b.querySelector(".art").append(canvas);
-    b.addEventListener("click", function () { scene.press(name); });
-    return {
-      name: name, li: li, canvas: canvas, ctx: canvas.getContext("2d"), keep: 0,
+    b.addEventListener("click", function () { pressed = cell; scene.press(name); });
+    var cell = {
+      name: name, li: li, button: b, canvas: canvas, ctx: canvas.getContext("2d"), keep: 0,
       state: li.querySelector(".state"), share: li.querySelector(".share b")
     };
+    return cell;
   });
 
   function rgb(css, name) {
@@ -236,12 +238,12 @@
       c.dark = scheme.matches;
       total += c.cols;
     });
-    // the light runs across the whole bench: one row when wide, two rows on a phone
+    // the light runs across each bench: one row when wide, rows of three and two when not
     var left = 0;
     cells.forEach(function (c, i) {
-      if (narrow.matches && i === 3) left = 0;
+      if (stacked.matches && i === 3) left = 0;
       c.left = left;
-      c.total = narrow.matches ? c.cols * (i < 3 ? 3 : 2) : total;
+      c.total = stacked.matches ? c.cols * (i < 3 ? 3 : 2) : total;
       left += c.cols;
       build(c);
     });
@@ -322,7 +324,8 @@
       b.textContent = part;
       line.append(b);
     });
-    line.className = "sentence " + s.level + (s.text.length > 50 ? " many" : "");
+    var quiet = scene.names.filter(function (n) { return scene.state(n) !== "reporting"; }).length;
+    line.className = "sentence " + s.level + (quiet > 1 ? " many" : "") + (quiet > 3 ? " most" : "");
   }
   function words() {
     say(scene.sentence());
@@ -352,11 +355,15 @@
 
   document.getElementById("hint").hidden = false;
   skip.addEventListener("click", scene.skip);
-  // A screen reader hears the sentence after a press and once time stops, not every fast minute.
+  // A screen reader hears what was pressed and then the sentence, and the sentence once time stops.
   scene.on(function (what) {
     draw();
+    var held = document.activeElement === skip;
     skip.hidden = !scene.running();
-    if (what === "press" || !scene.running()) spoken.textContent = scene.sentence().text;
+    // a Skip that goes away hands the focus to the machine pressed last
+    if (held && skip.hidden) pressed.button.focus();
+    var said = what === "press" ? pressed.name + (scene.arrived(pressed.name, scene.now()) ? " started. " : " stopped. ") : "";
+    if (said || !scene.running()) spoken.textContent = said + scene.sentence().text;
   });
   measure();
   words();
@@ -375,5 +382,5 @@
   reduced.addEventListener("change", still);
   scheme.addEventListener("change", rebuild);
   narrow.addEventListener("change", rebuild);
-  matchMedia("(max-width: 379px)").addEventListener("change", rebuild);
+  stacked.addEventListener("change", rebuild);
 })();
