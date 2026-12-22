@@ -95,7 +95,7 @@ describe("hourly run", () => {
   it("runs from the scheduled handler", async () => {
     const m = await addMachine("a");
     await put(m.id, t("2020-01-01T00:10:00Z"), 10);
-    await worker.scheduled({} as ScheduledController, e());
+    await worker.scheduled({ scheduledTime: Date.parse("2026-12-20T10:05:00Z") } as ScheduledController, e());
     expect(await count("hourly")).toBe(1);
     expect(await count("samples")).toBe(0);
   });

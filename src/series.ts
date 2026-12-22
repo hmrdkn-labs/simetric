@@ -1,5 +1,5 @@
 import type { Env } from "./env";
-import { text } from "./util";
+import { SILENT_AFTER, text } from "./util";
 
 const RANGES = ["1h", "24h", "7d", "90d", "all"] as const;
 type Range = (typeof RANGES)[number];
@@ -7,7 +7,6 @@ const MAX_POINTS = 1500;
 const MAX_SEGMENTS = 90;
 
 const LATE_AFTER = 180;
-const SILENT_AFTER = 900;
 
 /** What a range reads and how it is drawn. All times Unix seconds. */
 interface Plan {

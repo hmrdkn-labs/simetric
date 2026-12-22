@@ -55,6 +55,9 @@ part_secrets() {
   # token of the real shape, Cloudflare API token shapes, private key headers (a line of its
   # own, as in a real key file, so prose that names the header is not a hit; [+-] is a diff mark)
   pat='smt_[0-9a-f]{40}|cf(ut|at)_[A-Za-z0-9]{30,}|CLOUDFLARE_API_TOKEN[[:space:]]*[=:][[:space:]]*["'"'"']?[A-Za-z0-9_-]{35,}|^[+-]?-----BEGIN [A-Z ]*PRIVATE KEY-----[[:space:]]*$'
+  # an alert address (anyone who has it can read and send): a set ALERT_WEBHOOK_URL with a path,
+  # or an ntfy.sh topic long enough to be a real one
+  pat="$pat"'|ALERT_WEBHOOK_URL[[:space:]]*[=:][[:space:]]*["'"'"']?https?://[^/[:space:]"'"'"']+/[A-Za-z0-9_/-]{8,}|ntfy\.sh/[A-Za-z0-9_-]{16,}'
 
   files=$(git ls-files -co --exclude-standard) || return 1
   hits=$(printf '%s\n' "$files" | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done | xargs grep -InE -- "$pat" 2>/dev/null)

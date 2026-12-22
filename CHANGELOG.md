@@ -4,6 +4,13 @@ What changes for someone who runs a copy. Newest first.
 
 ## Unreleased
 
+- **One alert, when a machine goes silent** (optional): a plain text message to a webhook such
+  as [ntfy](README.md#alerts), and one when it returns. `bin/simetric machine alerts <name>
+  on|off`; on by default. `machine list` shows the setting.
+- **A new D1 migration** (`migrations/0003_alerts.sql`, two columns added to `machines`).
+  **Every copy that updates runs `bin/simetric migrate`, before the deploy**, with or without
+  alerts: the new `bin/simetric` needs the columns too.
+- The Worker's one schedule is now every 5 minutes; the hourly work still runs at minute 5.
 - **Cloudflare's `cf` CLI replaces Wrangler**, to deploy, to run locally, and inside
   `bin/simetric`.
 - **Bun replaces npm.** You need [Bun](https://bun.sh) and Node.js 22.19 or newer.
@@ -16,8 +23,8 @@ What changes for someone who runs a copy. Newest first.
 
 ### Updating from 1.0.0
 
-There is no new D1 migration. Your database, machines, tokens and samples stay as they are,
-and **the senders on your machines do not need to be reinstalled**.
+There is one new D1 migration, which only adds columns. Your machines, tokens and samples stay
+as they are, and **the senders on your machines do not need to be reinstalled**.
 
 You need [Bun](https://bun.sh) and Node.js 22.19 or newer. Run every command from the
 repository root.
@@ -61,13 +68,17 @@ repository root.
    | `ACCESS_AUD` | `accessAud` |
    | `RETENTION_DAYS` | `retentionDays`, a number (add this line if it is not 90) |
 
-4. **Check that you reach your database.** This should list your machines:
+4. **Update the tables and check that you reach your database.** The second command should
+   list your machines:
 
    ```sh
+   bin/simetric migrate
    bin/simetric machine list
    ```
 
-5. **Deploy**, after checking `name` once more:
+   If you want [alerts](README.md#alerts), set them up now, before you deploy.
+
+5. **Deploy**, after checking `name` once more (with alerts, add `--secrets-file .secrets`):
 
    ```sh
    node_modules/.bin/cf deploy

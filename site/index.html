@@ -24,7 +24,7 @@
 
 <section class="hero" aria-labelledby="what">
   <h1 id="what">CPU, memory and disk for a handful of machines, as one page, with nothing to keep running.</h1>
-  <p class="lede">It is not a logging, tracing or alerting tool.</p>
+  <p class="lede">It is not a logging or tracing tool, and its one alert is for a machine that stops reporting.</p>
   <p class="actions">
     <a class="button primary" href="demo/">Open the live demo</a>
     <a class="button" href="#deploy">Deploy your own</a>
@@ -85,7 +85,7 @@
 
 <section id="compare" aria-labelledby="compare-h">
   <h2 id="compare-h">How it compares</h2>
-  <p>simetric does less than Beszel, Netdata, or Grafana with Prometheus. It shows three numbers per machine and has no alerts, logs or traces. In return it needs no server of your own. Choose it when three numbers and a reporting bar are enough.</p>
+  <p>simetric does less than Beszel, Netdata, or Grafana with Prometheus. It shows three numbers per machine, has no logs or traces, and has one alert: a message when a machine goes silent, and one when it returns. In return it needs no server of your own. Choose it when three numbers and a reporting bar are enough.</p>
   <div class="table-scroll" tabindex="0" role="region" aria-label="Comparison table, scrolls sideways on narrow screens">
     <table>
       <caption class="sr">simetric compared with Beszel, Netdata and Grafana with Prometheus</caption>
@@ -116,7 +116,7 @@
         </tr>
         <tr>
           <th scope="row">Alerts</th>
-          <td>None.</td>
+          <td>One, optional: silence only. A message when a machine stops reporting and one when it returns, to a webhook that takes plain text, such as ntfy. Nothing on CPU, memory or disk.</td>
           <td>Yes, configurable for most metrics, with many notification services.</td>
           <td>Yes. The README lists over 1,100 stock alerts.</td>
           <td>Yes, in Prometheus alerting rules with Alertmanager, and in Grafana Alerting.</td>

@@ -34,3 +34,15 @@ export function text(status: number, body: string, headers: Record<string, strin
 export function setVar(v: string | undefined): string | undefined {
   return v === undefined || v === "" ? undefined : v;
 }
+
+/** A machine with no sample for more than this many seconds is silent (SPEC 9.2, 11). */
+export const SILENT_AFTER = 900;
+
+/** A duration in words, worded as `dur` in page/page.js: "16 min", "3 h 14 min", "3 days". */
+export function dur(sec: number): string {
+  const m = Math.max(1, Math.round(sec / 60));
+  if (m < 120) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h} h${m % 60 ? ` ${m % 60} min` : ""}`;
+  return `${Math.round(h / 24)} days`;
+}

@@ -12,7 +12,7 @@ CPU, memory and disk for a handful of machines, as one page, on one Cloudflare W
 ## What it costs
 
 Nothing, for five machines, on Cloudflare's free plan. Five machines sending one sample a
-minute use about 7% of the free daily request allowance and about 15% of the free daily
+minute use about 8% of the free daily request allowance and about 15% of the free daily
 rows-written allowance. One page left open all day reads at most about a fifth of the free
 daily rows-read allowance (the worst case, on the 24 hours view, is worked out below). The
 free plan holds about 34 machines. Numbers and arithmetic are in
@@ -133,6 +133,88 @@ is what the Cloudflare CLI runs on. Run every command from the repository root.
    Each machine should show a few rows and a small largest gap (60 seconds when nothing was
    missed). Then open your address, sign in, and look for a row per machine.
 
+## Alerts
+
+Optional. One message when a machine goes silent, and one when it returns:
+
+```
+nas has not reported for 16 min
+nas is reporting again, after 3 h 14 min
+```
+
+Silent means what it means on the page: no sample for more than 15 minutes. The Worker looks
+every 5 minutes, so the first message leaves 15 to 21 minutes after the last sample, and a
+return is told within about 5 minutes. Nothing repeats while a machine stays silent. Machines
+found in the same look share one message, a line each. The message holds names and times only.
+
+The message is a plain text `POST` to an address you choose. That is what
+[ntfy](https://docs.ntfy.sh/publish/) takes, and the steps below use its public server,
+`ntfy.sh`. Discord and Slack want JSON and are not supported.
+
+A copy that is already running updates first (`git pull`, `bun install`). Then, from the
+repository root:
+
+1. **Install the ntfy app** on your phone
+   ([Android and iOS](https://docs.ntfy.sh/subscribe/phone/)).
+2. **Make a long random topic name** and put the address in `.secrets`, which git ignores:
+
+   ```sh
+   topic="simetric-$(openssl rand -hex 16)"
+   (umask 077; printf 'ALERT_WEBHOOK_URL=https://ntfy.sh/%s\n' "$topic" >>.secrets)
+   chmod 600 .secrets
+   echo "$topic"
+   ```
+
+   In the app, subscribe to the topic it printed. **The name must be random:** on ntfy's public
+   server there is no sign-up, so the name is the only lock. Anyone who knows or guesses it can
+   read your messages and send you false ones. `ntfy.sh` also sees the messages, and by default
+   keeps them for 12 hours.
+3. **Turn alerts on for this copy:** in `simetric.config.json` set `"alerts": true` (add the line
+   if it is not there).
+4. **Update the tables:** `bin/simetric migrate`.
+5. **Turn alerts off for machines that are not always on,** such as a personal laptop, **before
+   you deploy.** Alerts are on for every machine otherwise, and the first look reports every one
+   that is silent.
+
+   ```sh
+   bin/simetric machine alerts laptop off
+   bin/simetric machine list
+   ```
+
+6. **Deploy:**
+
+   ```sh
+   node_modules/.bin/cf deploy --secrets-file .secrets
+   ```
+
+   Later deploys keep the address, so plain `cf deploy` is enough. A password set earlier stays.
+7. **See that it works.** First the phone: `curl -d test "https://ntfy.sh/$topic"` should show a
+   notification. Then the whole path: stop the sender on one machine that has alerts on, wait
+   about 20 minutes for the first message, start it again, and wait about 5 minutes for the
+   second.
+
+   | | Stop | Start again |
+   |---|---|---|
+   | Linux | `crontab -e`, put `#` before the `simetric` line | remove the `#` |
+   | macOS | `launchctl bootout gui/$(id -u)/com.simetric.send` | `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.simetric.send.plist` |
+
+   A delivery the address does not accept (no 2xx within 10 seconds; redirects are not
+   followed) makes that scheduled run fail and is tried again at the next look. The Worker's
+   log names the status or the kind of error, never the address.
+
+To stop alerts for one machine, `bin/simetric machine alerts <name> off` (this also forgets an
+open alert, so no return message follows). To stop them altogether, set `"alerts": false`
+**and** delete the secret, because a deploy keeps secrets that are already on the Worker:
+
+```sh
+node_modules/.bin/cf workers secrets delete ALERT_WEBHOOK_URL --worker simetric
+```
+
+**What it cannot tell.** Off, asleep and no network look the same. If the Worker, D1 or
+Cloudflare is down, no message comes, so no message does not prove that all is well. A 2xx from
+the address does not prove your phone showed it. And it is silence only: a full disk or a busy
+CPU sends nothing.
+
 ## How it works
 
 ```
@@ -144,9 +226,10 @@ each machine, every minute          Cloudflare                          you
 └────────────────────────┘          │ D1: samples (one row per   │
                                     │     machine per minute)    │
                                     │    ^                       │ <--- browser
-                                    │ Worker, every hour:        │      GET /
-                                    │  writes hourly rows,       │      (Access or
-                                    │  deletes old minute rows   │       password)
+                                    │ Worker, on a timer:        │      GET /
+                                    │  hourly rows, old minute   │      (Access or
+                                    │  rows, alerts ------------ │ ---> your phone
+                                    │                            │       password)
                                     └────────────────────────────┘
 ```
 
@@ -155,7 +238,9 @@ each machine, every minute          Cloudflare                          you
 - The **Worker** takes the sample, finds the machine from the token, stamps the time itself
   (floored to the minute), and writes one row to D1. A second sample in the same minute replaces
   the first.
-- **Every hour** (minute 5) the Worker writes one `hourly` row per machine for each finished
+- **Every 5 minutes** the Worker runs on its one schedule. With [alerts](#alerts) it then looks
+  for machines that went silent or returned.
+- **Every hour** (at minute 5) it writes one `hourly` row per machine for each finished
   hour: the number of minute rows (`n`) and the average, minimum and maximum of CPU, memory and
   disk. Then it deletes minute rows older than `RETENTION_DAYS` (90 by default). Hourly rows are
   kept forever.
@@ -170,11 +255,11 @@ each machine, every minute          Cloudflare                          you
 
 OpenObserve, Grafana and Prometheus each need a process that runs all the time, a port it
 listens on, and a local disk to keep data on. simetric needs none of the three. The Worker
-runs only when a request or the hourly timer arrives, Cloudflare owns the port, and D1 holds
+runs only when a request or the five-minute timer fires, Cloudflare owns the port, and D1 holds
 the data. You do not rent, patch or reboot a server to watch your servers.
 
-The price is that it does less: three numbers per machine, and a fixed page. It is not a
-logging, tracing or alerting tool.
+The price is that it does less: three numbers per machine, a fixed page, and one
+[alert](#alerts), for silence. It is not a logging or tracing tool.
 
 ## Size and price
 
@@ -201,16 +286,18 @@ Both fit in the 5 GB that D1 includes.
 | What | Arithmetic | Per month |
 |---|---|---|
 | Sample requests | 7,200 × 30 | 216,000 |
-| Hourly runs | 24 × 30 | 720 |
+| Scheduled runs (every 5 minutes) | 288 × 30 | 8,640 |
 | Page views (assumed: 100 a day, 2 requests each) | 200 × 30 | 6,000 |
-| **Worker requests** | | **about 222,700** |
+| **Worker requests** | | **about 230,600** |
 | Rows written, samples | 7,200 × 30 | 216,000 |
 | Rows written, hourly rows | 120 × 30 | 3,600 |
 | Rows written, retention deletes (once the database is 90 days old) | 7,200 × 30 | 216,000 |
 | **D1 rows written** | | **about 435,600** |
 
 Page views are an assumption, not a measurement. Each sample also reads about one row (the
-token lookup).
+token lookup). With alerts, each look reads 10 rows for five machines (15 while every one of
+them has an open alert), measured in `test/alerts.test.ts`: at most 4,320 a day. Each alert or
+return writes one row.
 
 **Against Cloudflare's allowances,** read on 2026-12-20 from
 [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) and
@@ -218,7 +305,7 @@ token lookup).
 
 | | Workers Free | Workers Paid ($5 a month) | simetric, five machines |
 |---|---|---|---|
-| Worker requests | 100,000 per day | 10 million per month included | 7,400 per day; 222,700 per month |
+| Worker requests | 100,000 per day | 10 million per month included | 7,700 per day; 230,600 per month |
 | D1 rows written | 100,000 per day | 50 million per month included | 14,500 per day; 435,600 per month |
 | D1 rows read | 5 million per day | 25 billion per month included | 0.2 to 1.1 million a day per tab left open, see below |
 | D1 storage | 5 GB total | 5 GB included | 26 to 65 MB with retention |
@@ -253,12 +340,15 @@ commands.
 ## Day to day
 
 - **List machines:** `bin/simetric machine list`.
+- **Alerts per machine:** `bin/simetric machine alerts laptop off` (or `on`). See
+  [Alerts](#alerts).
 - **Revoke a machine:** `bin/simetric machine revoke laptop`. Its next sample gets 401. Other
   machines are not affected. Its samples stay.
 - **New token for a machine:** revoke it, run `bin/simetric machine add laptop` again (it keeps
   its samples), then install again with the token piped in (the second form in step 7). Given a
   token on standard input, the installer replaces the token file. `machine add` refuses a name
-  that is live.
+  that is live. The machine keeps its alerts setting; with alerts on, install promptly, or
+  its silence is reported.
 - **Remove the sender from a machine:** download the installer and run it with `--remove`:
 
   ```sh
@@ -309,6 +399,7 @@ One run takes at most about 20 seconds. The sender uses `curl`, or `wget` when t
   group or others can read it.
 - The page and `/api/*` are closed unless Cloudflare Access or `VIEW_PASSWORD` is set (503
   otherwise). `/v1/samples` is never behind either; it has its own tokens.
+- The alert address is a Worker secret. It is not in any log line or in git.
 - The page loads nothing from other sites: its security policy allows only its own inline
   script and the Worker's own `/api`.
 - With a BusyBox `wget` (no `curl`), the token is visible in the process list for the second the
@@ -330,7 +421,7 @@ push and pull request. Parts, in order:
 | `test` | the Worker's tests (in the Workers runtime, locally) and the `bin/simetric` test |
 | `page` | the generated page files are current, and the page renders the demo data in a headless DOM |
 | `sender` | `sh -n` and `shellcheck` (if installed) on the scripts, and the sender's and installer's tests with fake `/proc` input |
-| `secrets` | no token-shaped strings or secret files in git, history included; no instance values in `cloudflare.config.ts` |
+| `secrets` | no token-shaped strings, alert addresses or secret files in git, history included; no instance values in `cloudflare.config.ts` |
 | `site` | `site/` loads nothing from another site |
 | `docs` | every command named in the rule tables of `SPEC.md` exists |
 
