@@ -34,12 +34,21 @@ function receiver(env: Env): Deliver | null {
 
 async function mail(email: SendEmail, to: string, from: string, lines: string[]): Promise<void> {
   const subject = lines.length > 1 ? `${lines[0]}, and ${lines.length - 1} more` : lines[0]!;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await email.send({ to, from: { email: from, name: "simetric" }, subject, text: lines.join("\n") });
+    // The binding has no time limit of its own. One accepted after ours is sent again at the next look.
+    await Promise.race([
+      email.send({ to, from: { email: from, name: "simetric" }, subject, text: lines.join("\n") }),
+      new Promise((_, late) => {
+        timer = setTimeout(() => late(new DOMException("too slow", "TimeoutError")), TIME_LIMIT_MS);
+      }),
+    ]);
   } catch (e) {
     // The error's own message can quote an address; its code cannot.
-    const code = e instanceof Error ? ((e as { code?: unknown }).code ?? e.name) : "unknown error";
-    throw new Error(`alert not delivered: the email was refused (${String(code)})`);
+    const { code, name } = e as { code?: unknown; name?: unknown };
+    throw new Error(`alert not delivered: the email failed (${typeof code === "string" ? code : String(name)})`);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

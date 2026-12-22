@@ -148,17 +148,21 @@ return is told within about 5 minutes. Nothing repeats while a machine stays sil
 found in the same look share one message, a line each. The message holds names and times only.
 
 They come by **email, through your own Cloudflare account**: free on every plan, because they go
-to an address you have confirmed. It needs a domain on that account with
-[Email Routing](https://developers.cloudflare.com/email-service/configuration/domains/) on.
+to an address you have confirmed. It needs a domain on that account.
 Without a domain, or for another app, use [a webhook](#alerts-to-a-webhook) instead.
 
 A copy that is already running updates first (`git pull`, `bun install`). Then, from the
 repository root:
 
-1. **Confirm your address:** in the Cloudflare dashboard, Compute, Email Service, Email Routing.
-   Onboard your domain if it is not there yet. Do not do this for a domain whose email is handled
-   by another provider: that would need moving it. Under Destination Addresses, add your own
-   address and press the link in the email you get.
+1. **Set up the sender and confirm your address,** in the Cloudflare dashboard under Compute, Email
+   Service:
+   - **Email Sending, Onboard Domain.** This adds records under `cf-bounce.<your domain>` and leaves
+     the records that receive your mail alone. If the domain has no DMARC record it also adds one that
+     says `p=reject`: if you send mail from this domain through another provider, check that its mail
+     passes DMARC first. A domain that already has Email Routing also works without this step;
+     Cloudflare calls that the older way.
+   - **Email Routing, Destination Addresses.** Add your own address and press the link in the email
+     you get.
 2. **Turn alerts on for this copy,** in `simetric.config.json`:
 
    ```json

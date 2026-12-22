@@ -215,14 +215,13 @@ describe("alerts by email", () => {
   const TO = "me@example.com", FROM = "simetric@example.com";
   let sent: unknown[];
   let refuse: Error | null;
-  const mailLook = (ts: number, over: Partial<Env> = {}) => {
-    const EMAIL = { send: async (m: unknown) => {
-      sent.push(m);
-      if (refuse) throw refuse;
-      return { messageId: "1" };
-    } } as unknown as SendEmail;
-    return runAlerts(e({ EMAIL, ALERT_TO: TO, ALERT_FROM: FROM, ...over }), ts * 1000);
-  };
+  const EMAIL = { send: async (m: unknown) => {
+    sent.push(m);
+    if (refuse) throw refuse;
+    return { messageId: "1" };
+  } } as unknown as SendEmail;
+  const mailEnv = (over: Partial<Env> = {}) => e({ EMAIL, ALERT_TO: TO, ALERT_FROM: FROM, ...over });
+  const mailLook = (ts: number, over: Partial<Env> = {}) => runAlerts(mailEnv(over), ts * 1000);
   beforeEach(() => {
     sent = [];
     refuse = null;
@@ -253,12 +252,44 @@ describe("alerts by email", () => {
     const m = await addMachine("nas");
     await put(m.id, T);
     refuse = Object.assign(new Error(`${TO} is not verified`), { code: "E_RECIPIENT_NOT_ALLOWED" });
-    await expect(mailLook(T + 16 * MIN)).rejects.toThrow(new Error("alert not delivered: the email was refused (E_RECIPIENT_NOT_ALLOWED)"));
+    await expect(mailLook(T + 16 * MIN)).rejects.toThrow(new Error("alert not delivered: the email failed (E_RECIPIENT_NOT_ALLOWED)"));
     expect(await silentSince("nas")).toBeNull();
     refuse = null;
     await mailLook(T + 21 * MIN);
     expect(sent.length).toBe(2);
     expect(await silentSince("nas")).toBe(T);
+  });
+
+  it("that is refused leaves one log line, without an address", async () => {
+    await put((await addMachine("nas")).id, T);
+    refuse = Object.assign(new Error(`${TO} is not verified, from ${FROM}`), { code: "E_RECIPIENT_NOT_ALLOWED" });
+    const run = { scheduledTime: Date.parse("2026-12-20T10:20:00Z") } as ScheduledController;
+    await expect(worker.scheduled(run, mailEnv())).rejects.toThrow("E_RECIPIENT_NOT_ALLOWED");
+    expect(logged).toEqual(["Error: alert not delivered: the email failed (E_RECIPIENT_NOT_ALLOWED)"]);
+  });
+
+  it("is given up after 10 seconds", async () => {
+    await put((await addMachine("nas")).id, T);
+    const limits: unknown[] = [];
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((f: () => void, ms?: number) => {
+      if (ms !== 10_000) return real(f, ms);
+      limits.push(ms);
+      return real(f, 0);
+    }) as typeof setTimeout);
+    const hangs = { send: () => new Promise(() => {}) } as unknown as SendEmail;
+    await expect(mailLook(T + 16 * MIN, { EMAIL: hangs })).rejects.toThrow("alert not delivered: the email failed (TimeoutError)");
+    expect(limits).toEqual([10_000]);
+    expect(await silentSince("nas")).toBeNull();
+  });
+
+  it("needs both addresses: with one, the webhook is used, or nothing", async () => {
+    await put((await addMachine("nas")).id, T);
+    for (const one of [{ ALERT_TO: "" }, { ALERT_FROM: "" }]) await mailLook(T + 20 * MIN, { ...one, ALERT_WEBHOOK_URL: "" });
+    expect(await silentSince("nas")).toBeNull();
+    await mailLook(T + 20 * MIN, { ALERT_TO: "" });
+    expect(sent).toEqual([]);
+    expect(got.length).toBe(1);
   });
 
   it("is off when alerts are off", async () => {

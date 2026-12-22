@@ -24,6 +24,7 @@ part_test() {
   rc=0
   # vitest runs on Node (its own launcher): the Cloudflare test plugin does not start under Bun.
   node_modules/.bin/vitest run || rc=1
+  node --test test/config/*.test.mjs || rc=1
   sh test/bin-simetric.sh || rc=1
   return $rc
 }

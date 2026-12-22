@@ -22,7 +22,7 @@ interface Instance {
   alerts?: boolean;
   /** Alerts by email, to a destination address you verified in Cloudflare Email Routing. */
   alertTo?: string;
-  /** The sender of those emails: any address at a domain of yours that has Email Routing. */
+  /** The sender of those emails: any name at a domain of yours set up for email on Cloudflare. */
   alertFrom?: string;
 }
 
