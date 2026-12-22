@@ -56,12 +56,10 @@ function checkOverview(p, n = 5) {
   assert.match(sentence, /machines? (reporting|are not reporting)|has not reported|has no sample|No machines/, "status sentence");
   for (const r of rows) {
     assert.match(r.getAttribute("href"), /^#\/m\/.+\?r=/);
-    assert.equal(r.querySelectorAll(".meter").length, 3, "three meters");
-    const lines = [...r.querySelectorAll(".spark path")];
-    assert.equal(lines.length, 3, "three sparklines");
-    for (const l of lines) assert.match(l.getAttribute("d"), /^M/, "empty sparkline");
-    assert.ok(r.querySelectorAll(".bar .seg").length >= 24, "reporting bar");
-    assert.match(r.querySelector(".share").textContent, /\d+\.\d% reporting/);
+    assert.equal(r.querySelectorAll(".m b").length, 3, "three values");
+    for (const b of r.querySelectorAll(".m b")) assert.match(b.textContent, /^\d+(\.\d)?%$/);
+    for (const l of r.querySelectorAll(".spark path")) assert.match(l.getAttribute("d"), /^M/, "empty strip");
+    assert.match(r.textContent, /\d+\.\d% of minutes reported/, "the strip in words");
     assert.ok(r.querySelector(".state").textContent.trim().length > 0, "a word beside the dot");
   }
   return rows;
@@ -77,7 +75,7 @@ function checkMachine(p, averaged) {
   }
   assert.match(charts[1].querySelector(".t").textContent, /\d\sGB/, "memory in bytes");
   assert.match(charts[2].querySelector(".t").textContent, /\d\s(GB|TB)/, "disk in bytes");
-  assert.ok(p.doc.querySelectorAll(".bar.big .seg").length >= 24, "reporting bar");
+  assert.ok(p.doc.querySelectorAll(".panel .bar .seg").length >= 24, "reporting bar");
   assert.match(p.doc.querySelector(".panel .share").textContent, /\d+\.\d% reporting/);
   assert.equal(p.doc.querySelectorAll(".readout .rv").length, 3, "cursor readout reads all three");
   assert.ok(p.doc.querySelector("a.back"), "way back");
@@ -106,7 +104,7 @@ test("every range draws in both views", async () => {
   try {
     for (const r of RANGES) {
       p.w.location.hash = `#/?r=${r}`;
-      await until(() => p.doc.querySelector("#ranges [aria-pressed=true]")?.textContent && p.doc.querySelectorAll("#main a.row .spark path").length >= 15 &&
+      await until(() => p.doc.querySelector("#ranges [aria-pressed=true]")?.getAttribute("data-fk") === "range:" + r && p.doc.querySelectorAll("#main a.row .spark path").length >= 15 &&
         p.doc.querySelector("#sentence .txt").textContent !== "Loading…", "overview " + r);
       const rows = p.doc.querySelectorAll("#main a.row");
       assert.equal(rows.length, 5, r);
@@ -126,6 +124,44 @@ test("overview: not-reporting machines first, then by name; machines named in th
     assert.deepEqual(names, ["laptop", "nas", "db-1", "edge", "web-1"]);
     const s = p.doc.querySelector("#sentence .txt").textContent;
     assert.match(s, /2 machines are not reporting: laptop for \d+\s+min, nas for /);
+  } finally { p.close(); }
+});
+
+test("overview: the marks under a strip are only what is missing", async () => {
+  const p = open(workerHtml, demoSource);
+  try {
+    await until(() => p.doc.querySelectorAll("#main a.row").length === 5, "rows");
+    const row = (name) => [...p.doc.querySelectorAll("a.row")].find((a) => a.querySelector(".name").textContent === name);
+    assert.ok(row("web-1").querySelector(".rail .seg.none"), "web-1's gap is marked");
+    assert.ok(row("nas").querySelector(".rail .seg.none"), "the silence is marked");
+    assert.equal(row("db-1").querySelectorAll(".rail .seg.none").length, 0);
+    assert.equal(row("edge").querySelectorAll(".rail .seg.none").length, 0, "nothing before the first sample");
+    // the line over the CPU breaks at web-1's gap
+    assert.equal(row("web-1").querySelector(".spark.edge path").getAttribute("d").split("M").length, 3);
+  } finally { p.close(); }
+});
+
+test("overview: a refresh keeps the order of the rows; hiding the page sorts them again", async () => {
+  let gone = false;
+  const p = open(workerHtml, (r, only) => {
+    const d = generate(r, NOW, 0, only);
+    if (gone) Object.assign(d.machines.find((m) => m.name === "web-1"), { state: "silent" });
+    return Promise.resolve(d);
+  });
+  const names = () => [...p.doc.querySelectorAll("a.row .name")].map((e) => e.textContent);
+  const visibility = (hidden) => {
+    Object.defineProperty(p.doc, "hidden", { configurable: true, get: () => hidden });
+    p.doc.dispatchEvent(new p.w.Event("visibilitychange"));
+  };
+  try {
+    await until(() => p.doc.querySelectorAll("#main a.row").length === 5, "rows");
+    gone = true;
+    visibility(false);
+    await until(() => /^3 machines/.test(p.doc.querySelector("#sentence .txt").textContent), "state answer");
+    assert.deepEqual(names(), ["laptop", "nas", "db-1", "edge", "web-1"]);
+    visibility(true);
+    visibility(false);
+    await until(() => names()[2] === "web-1", "sorted again");
   } finally { p.close(); }
 });
 

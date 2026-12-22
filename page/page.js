@@ -1,11 +1,13 @@
 "use strict";
 (function () {
   var RANGES = [["1h", "1 hour"], ["24h", "24 hours"], ["7d", "7 days"], ["90d", "90 days"], ["all", "All"]];
+  var SPANS = { "1h": "last hour", "24h": "last 24 hours", "7d": "last 7 days", "90d": "last 90 days", all: "all time" };
   var METRICS = [
-    { key: "cpu", label: "CPU", col: 1, color: "--cpu" },
-    { key: "mem", label: "Memory", col: 2, color: "--mem" },
-    { key: "disk", label: "Disk", col: 3, color: "--disk" }
+    { key: "cpu", label: "CPU", col: 1 },
+    { key: "mem", label: "Memory", col: 2 },
+    { key: "disk", label: "Disk", col: 3 }
   ];
+  var BUCKETS = 240;      // most steps in one overview strip
   var NS = "http://www.w3.org/2000/svg";
   var MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -20,6 +22,9 @@
   var cursor = null;      // shared cursor of the machine view, a time in seconds
   var cursorApi = null;   // set by the machine view
   var width = 0;
+  // Row order of the overview. Kept across refreshes so nothing moves while it is read;
+  // dropped on navigation and when the tab is hidden.
+  var order = null;
 
   var main = document.getElementById("main");
   var sentenceEl = document.getElementById("sentence");
@@ -91,59 +96,90 @@
     if (!m.last) return { cls: "none", word: "no sample yet" };
     return { cls: m.state, word: m.state };
   }
-  function stateLine(m, d) {
-    var s = stateOf(m);
-    if (m.state === "silent" && m.last) return { cls: "silent", word: "silent since " + when(m.last.ts, d.now) };
-    if (m.state === "late") return { cls: "late", word: "late, last sample " + dur(d.now - m.last.ts) + " ago" };
-    return s;
+  // The words of the state, as [text, narrow screens may drop it] pieces.
+  function stateWords(m, d) {
+    if (m.state === "silent" && m.last) return [["silent since " + when(m.last.ts, d.now)]];
+    if (m.state === "late") return [["late, "], ["last sample ", true], [dur(d.now - m.last.ts) + " ago"]];
+    return [[stateOf(m).word]];
   }
   function stateEl(m, d) {
-    var s = stateLine(m, d);
-    var e = el("span", { "class": "state " + (m.state === "late" || m.state === "silent" ? m.state : "") });
-    e.appendChild(el("i", { "class": "dot " + s.cls, "aria-hidden": "true" }));
-    e.appendChild(el("span", {}, s.word));
+    var cls = stateOf(m).cls;
+    var e = el("span", { "class": "state " + cls });
+    e.appendChild(el("i", { "class": "dot", "aria-hidden": "true" }));
+    var words = el("span");
+    stateWords(m, d).forEach(function (w) { words.appendChild(el("span", w[1] ? { "class": "wide" } : {}, w[0])); });
+    e.appendChild(words);
     return e;
   }
+  // The head and the end of a long name, so names that differ only at the end stay apart.
+  function shorten(name, max) {
+    var c = Array.from(name);
+    if (c.length <= max) return name;
+    var tail = Math.floor(max / 2.5);
+    return c.slice(0, max - tail - 1).join("") + "…" + c.slice(c.length - tail).join("");
+  }
+  // { level, parts: [text | { name, cls, rest? }] }; a name stays with its `rest` on wide screens
   function sentence(d) {
     var ms = d.machines;
-    if (!ms.length) return { level: "warn", text: "No machines yet. Add one with: bin/simetric machine add <name>" };
+    if (!ms.length) return { level: "warn", parts: ["No machines yet."] };
     var revoked = ms.filter(function (m) { return m.state === "revoked"; }).length;
     var live = ms.filter(function (m) { return m.state !== "revoked"; });
     var bad = live.filter(function (m) { return m.state !== "reporting"; });
     var tail = revoked ? " (" + revoked + " revoked)" : "";
-    function one(m) { return m.last ? m.name + " has not reported for " + dur(d.now - m.last.ts) : m.name + " has no sample yet"; }
-    if (!live.length) return { level: "warn", text: "No active machines" + tail };
-    if (!bad.length) return { level: "ok", text: (live.length === 1 ? "The 1 machine is reporting" : "All " + live.length + " machines reporting") + tail };
+    if (!live.length) return { level: "warn", parts: ["No active machines" + tail] };
+    if (!bad.length) return { level: "ok", parts: [(live.length === 1 ? "The 1 machine is reporting" : "All " + live.length + " machines reporting") + tail] };
     var level = bad.some(function (m) { return m.state === "silent"; }) ? "bad" : "warn";
-    if (bad.length === 1) return { level: level, text: one(bad[0]) + tail };
-    return {
-      level: level,
-      text: bad.length + " machines are not reporting: " + bad.map(function (m) {
-        return m.name + (m.last ? " for " + dur(d.now - m.last.ts) : " (no sample yet)");
-      }).join(", ") + tail
-    };
+    // the sentence has a fixed room, so that a refresh cannot push the rows down
+    var narrow = window.innerWidth < 700;
+    function name(m) { return { name: shorten(m.name, narrow ? 18 : 28), full: m.name, cls: m.state === "silent" ? "silent" : "late" }; }
+    if (bad.length === 1) {
+      var m = bad[0];
+      return { level: level, parts: [name(m), (m.last ? " has not reported for " + dur(d.now - m.last.ts) : " has no sample yet") + tail] };
+    }
+    var parts = [bad.length + " machines are not reporting: "];
+    var used = parts[0].length, i = 0, max = narrow ? 72 : 88;
+    // a list that may be cut short names the silent ones first
+    if (bad.length > 2) bad.sort(function (a, b) { return (b.state === "silent") - (a.state === "silent"); });
+    for (; i < bad.length; i++) {
+      var n = name(bad[i]);
+      var rest = bad[i].last ? " for " + dur(d.now - bad[i].last.ts) : " (no sample yet)";
+      used += n.name.length + rest.length + 2;
+      if (i && used > max) break;
+      if (i) parts.push(", ");
+      parts.push({ name: n.name, full: n.full, cls: n.cls, rest: rest });
+    }
+    if (i < bad.length) parts.push(" and " + (bad.length - i) + " more");
+    if (tail) parts.push(tail);
+    return { level: level, parts: parts };
   }
   // How long the charts may be older than the state: a full series every minute on 1h, then 10, 30.
   var FULL_EVERY = { "1h": 60000, "24h": 600000, "7d": 1800000, "90d": 1800000, all: 1800000 };
   function renderSentence() {
-    var s, level, dotCls = "";
+    var parts, level, note = "";
     if (!data) {
-      s = failure ? "Could not load data: " + failure : "Loading…";
+      parts = [failure ? "Could not load data: " + failure : "Loading…"];
       level = failure ? "bad" : "";
     } else {
       var base = sentence(data);
       level = base.level;
-      s = base.text;
+      parts = base.parts;
       if (failure) {
-        s = "Could not refresh (" + failure + "). Showing the last data, from " + hm(new Date(data.now * 1000)) + ": " + s;
-        level = "bad";
+        note = "Could not refresh (" + failure + "). Showing the last data, from " + hm(new Date(data.now * 1000)) + ".";
+        level += " stale";
       }
-      dotCls = level === "ok" ? "" : level === "warn" ? "late" : "silent";
     }
     sentenceEl.className = level;
     sentenceEl.textContent = "";
-    if (data) sentenceEl.appendChild(el("i", { "class": "dot " + dotCls, "aria-hidden": "true" }));
-    sentenceEl.appendChild(el("span", { "class": "txt" }, s));
+    if (note) sentenceEl.appendChild(el("span", { "class": "note" }, note + " "));
+    var txt = el("span", { "class": "txt" });
+    parts.forEach(function (p) {
+      if (typeof p === "string") return txt.appendChild(document.createTextNode(p));
+      var group = el("span", { "class": "bad-one" });
+      group.appendChild(el("span", { "class": "who-bad " + p.cls, title: p.full }, p.name));
+      if (p.rest) group.appendChild(document.createTextNode(p.rest));
+      txt.appendChild(group);
+    });
+    sentenceEl.appendChild(txt);
   }
 
   // ---------- axis ----------
@@ -223,8 +259,8 @@
     return span + ": " + what;
   }
   function segClass(s) { return s === null ? "null" : s >= 1 ? "full" : s <= 0 ? "none" : "part"; }
-  function repBar(m, d, big) {
-    var bar = el("div", { "class": "bar" + (big ? " big" : "") });
+  function repBar(m, d) {
+    var bar = el("div", { "class": "bar" });
     m.segments.forEach(function (s, i) {
       var e = el("span", { "class": "seg " + segClass(s) });
       e.setAttribute("data-i", i);
@@ -239,37 +275,35 @@
     bar.addEventListener("pointermove", over);
     bar.addEventListener("pointerdown", over);
     bar.addEventListener("pointerleave", hideTip);
-    if (big) {
-      var active = -1;
-      bar.setAttribute("tabindex", "0");
-      bar.setAttribute("role", "group");
-      bar.setAttribute("data-fk", "bar");
-      bar.setAttribute("aria-label", "Reporting bar, " + m.segments.length + " segments. Left and right arrow keys read each segment.");
-      var segs = bar.children;
-      var go = function (i) {
-        if (i < 0 || i >= segs.length) return;
-        if (active >= 0) segs[active].classList.remove("on");
-        active = i;
-        segs[i].classList.add("on");
-        var r = segs[i].getBoundingClientRect();
-        showTip(segText(m, d, i), r.left + r.width / 2, r.top);
-      };
-      bar.addEventListener("keydown", function (ev) {
-        var k = ev.key;
-        if (k === "ArrowRight") go(active < 0 ? 0 : active + 1);
-        else if (k === "ArrowLeft") go(active < 0 ? segs.length - 1 : active - 1);
-        else if (k === "Home") go(0);
-        else if (k === "End") go(segs.length - 1);
-        else return;
-        ev.preventDefault();
-      });
-      bar.addEventListener("focus", function () { if (active < 0) go(segs.length - 1); });
-      bar.addEventListener("blur", function () {
-        if (active >= 0) segs[active].classList.remove("on");
-        active = -1;
-        hideTip();
-      });
-    }
+    var active = -1;
+    bar.setAttribute("tabindex", "0");
+    bar.setAttribute("role", "group");
+    bar.setAttribute("data-fk", "bar");
+    bar.setAttribute("aria-label", "Reporting bar, " + m.segments.length + " segments. Left and right arrow keys read each segment.");
+    var segs = bar.children;
+    var go = function (i) {
+      if (i < 0 || i >= segs.length) return;
+      if (active >= 0) segs[active].classList.remove("on");
+      active = i;
+      segs[i].classList.add("on");
+      var r = segs[i].getBoundingClientRect();
+      showTip(segText(m, d, i), r.left + r.width / 2, r.top);
+    };
+    bar.addEventListener("keydown", function (ev) {
+      var k = ev.key;
+      if (k === "ArrowRight") go(active < 0 ? 0 : active + 1);
+      else if (k === "ArrowLeft") go(active < 0 ? segs.length - 1 : active - 1);
+      else if (k === "Home") go(0);
+      else if (k === "End") go(segs.length - 1);
+      else return;
+      ev.preventDefault();
+    });
+    bar.addEventListener("focus", function () { if (active < 0) go(segs.length - 1); });
+    bar.addEventListener("blur", function () {
+      if (active >= 0) segs[active].classList.remove("on");
+      active = -1;
+      hideTip();
+    });
     return bar;
   }
   function shareEl(m) {
@@ -280,92 +314,163 @@
     return s;
   }
 
-  // ---------- overview ----------
-  function meter(label, v) {
-    var lvl = v >= 90 ? "crit" : v >= 80 ? "warn" : "ok";
-    var box = el("div", { "class": lvl });
-    var l = el("div", { "class": "ml" });
-    l.appendChild(el("span", {}, label));
-    l.appendChild(el("b", {}, pct(v)));
-    if (lvl !== "ok") l.appendChild(el("span", { "class": "flag" }, lvl === "crit" ? "critical" : "high"));
-    box.appendChild(l);
-    var mt = el("div", { "class": "meter", role: "meter", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(v)), "aria-label": label });
-    var fill = el("i");
-    fill.style.width = Math.min(100, Math.max(0, v)) + "%";
-    mt.appendChild(fill);
-    box.appendChild(mt);
+  // ---------- overview: one line per machine, one time axis ----------
+  function level(v) { return v >= 90 ? "crit" : v >= 80 ? "warn" : ""; }
+  function values(l) { return [l.cpu_pct, 100 * l.mem_used / l.mem_total, 100 * l.disk_used / l.disk_total]; }
+  function tickMarks(d) {
+    var span = Math.max(1, d.to - d.from);
+    return ticks(d.from, d.to, 5).map(function (t) { return [t, (t - d.from) / span]; });
+  }
+  // CPU over the range in steps, drawn as three layers: up to the highest value (sparse dots),
+  // up to the average (dense dots) and the average itself (a line). Steps with no sample are not drawn.
+  function cpuPaths(m, d) {
+    var span = Math.max(1, d.to - d.from);
+    var n = Math.max(1, Math.min(BUCKETS, Math.round(span / d.step)));
+    var cells = [], i, p, c;
+    for (i = 0; i < m.points.length; i++) {
+      p = m.points[i];
+      var k = Math.min(n - 1, Math.max(0, Math.floor((p[0] - d.from) / span * n)));
+      c = cells[k] || (cells[k] = { sum: 0, n: 0, hi: 0 });
+      c.sum += p[1]; c.n++;
+      c.hi = Math.max(c.hi, d.averaged ? p[5] : p[1]);
+    }
+    var hi = "", area = "", edge = "", w = 1000 / n;
+    var Y = function (v) { return f(100 - clampPct(v)); };
+    for (i = 0; i < n; i++) {
+      if (!cells[i]) continue;
+      var h = "", a = "", start = f(i * w);
+      for (; i < n && cells[i]; i++) {
+        c = cells[i];
+        var x = f((i + 1) * w);
+        h += (h ? "V" : "L" + start + " ") + Y(c.hi) + "H" + x;
+        a += (a ? "V" : "L" + start + " ") + Y(c.sum / c.n) + "H" + x;
+      }
+      var end = f(i * w);
+      hi += "M" + start + " 100" + h + "V100Z";
+      area += "M" + start + " 100" + a + "V100Z";
+      edge += "M" + a.slice(1);
+    }
+    return { hi: hi, area: area, edge: edge };
+  }
+  function strip(m, d, marks) {
+    var box = el("span", { "class": "strip", "aria-hidden": "true" });
+    var paths = cpuPaths(m, d);
+    ["hi", "area", "edge"].forEach(function (layer) {
+      var s = svg("svg", { "class": "spark " + layer, viewBox: "0 0 1000 100", preserveAspectRatio: "none" });
+      if (layer === "hi") marks.forEach(function (t) { s.appendChild(svg("line", { "class": "tick", x1: f(t[1] * 1000), x2: f(t[1] * 1000), y1: 0, y2: 100 })); });
+      s.appendChild(svg("path", { d: paths[layer] }));
+      box.appendChild(s);
+    });
+    // Reported time is where the CPU is drawn; the marks under it are only for what is missing
+    // (nothing at all, or more than one minute in ten). Equal neighbours are one mark.
+    var rail = el("span", { "class": "bar rail" });
+    var span = Math.max(1, d.to - d.from);
+    var kinds = m.segments.map(function (s) { return s === null || s >= 0.9 ? "" : s <= 0 ? "none" : "part"; });
+    for (var i = 0, j; i < kinds.length; i = j) {
+      for (j = i + 1; j < kinds.length && kinds[j] === kinds[i]; j++);
+      if (!kinds[i]) continue;
+      var seg = el("i", { "class": "seg " + kinds[i] });
+      seg.style.left = (i * d.seg / span * 100) + "%";
+      seg.style.width = ((Math.min(j * d.seg, span) - i * d.seg) / span * 100) + "%";
+      rail.appendChild(seg);
+    }
+    box.appendChild(rail);
     return box;
   }
-  function spark(m, d, mt) {
-    var s = svg("svg", { "class": "spark", viewBox: "0 0 100 30", preserveAspectRatio: "none", "aria-hidden": "true" });
-    var span = Math.max(1, d.to - d.from);
-    var X = function (t) { return 1 + (t - d.from) / span * 98; };
-    var Y = function (v) { return 2 + (100 - clampPct(v)) / 100 * 26; };
-    s.appendChild(svg("line", { "class": "bl", x1: 0, x2: 100, y1: 29.5, y2: 29.5 }));
-    var path = svg("path", { stroke: "var(" + mt.color + ")" });
-    path.setAttribute("d", linePath(runs(m.points, 1.5 * d.step), mt.col, X, Y));
-    s.appendChild(path);
+  function cell(cls, label, v) {
+    var lvl = v == null ? "" : level(v);
+    var c = el("span", { "class": "m " + cls + (lvl ? " " + lvl : "") });
+    c.appendChild(el("span", { "class": "sr" }, ", " + label + " "));
+    if (v == null) { c.appendChild(el("b", {}, "—")); return c; }
+    var plate = el("span", { "class": "plate" });
+    if (lvl) plate.appendChild(el("em", { "class": "flag" }, lvl === "crit" ? "critical" : "high"));
+    plate.appendChild(el("b", {}, pct(v)));
+    c.appendChild(plate);
+    return c;
+  }
+  // what the strip shows, in words
+  function facts(m, d) {
+    var s = ". " + SPANS[d.range] + ": ";
+    if (m.share === null) return s + "no reporting data";
+    s += m.share.toFixed(1) + "% of minutes reported";
+    if (m.stats) s += ", CPU average " + pct(m.stats.cpu.avg) + ", peak " + pct(m.stats.cpu.max);
     return s;
   }
-  function row(m, d) {
-    var a = el("a", { "class": "row " + (m.state === "late" || m.state === "silent" ? m.state : ""), href: href(m.name), "data-fk": "row:" + m.name });
-    var who = el("div", { "class": "who" });
-    who.appendChild(el("span", { "class": "name" }, m.name));
-    who.appendChild(stateEl(m, d));
+  function row(m, d, marks) {
+    var a = el("a", { "class": "row " + stateOf(m).cls, href: href(m.name), "data-fk": "row:" + m.name });
+    var who = el("span", { "class": "who" });
+    var name = el("span", { "class": "name" });
+    var c = Array.from(m.name);
+    if (c.length > 12) {
+      a.title = m.name;
+      name.appendChild(el("span", { "class": "h" }, c.slice(0, -6).join("")));
+      name.appendChild(el("span", { "class": "t" }, c.slice(-6).join("")));
+    } else name.textContent = m.name;
+    who.appendChild(name);
     a.appendChild(who);
-    var metrics = el("div", { "class": "metrics" });
-    if (!m.last) {
-      metrics.appendChild(el("div", { "class": "nosample" }, "no sample yet"));
-      metrics.style.display = "block";
-    } else {
-      var l = m.last;
-      var vals = [l.cpu_pct, 100 * l.mem_used / l.mem_total, 100 * l.disk_used / l.disk_total];
-      METRICS.forEach(function (mt, i) {
-        var c = meter(mt.label, vals[i]);
-        c.classList.add("mc");
-        c.appendChild(spark(m, d, mt));
-        metrics.appendChild(c);
-      });
-    }
-    a.appendChild(metrics);
-    var rep = el("div", { "class": "rep" });
-    rep.appendChild(repBar(m, d, false));
-    rep.appendChild(shareEl(m));
-    a.appendChild(rep);
-    return a;
+    a.appendChild(stateEl(m, d));
+    var vals = m.last ? values(m.last) : [null, null, null];
+    METRICS.forEach(function (mt, i) { a.appendChild(cell(mt.key, mt.label, vals[i])); });
+    a.appendChild(strip(m, d, marks));
+    a.appendChild(el("span", { "class": "sr" }, facts(m, d)));
+    var li = el("li");
+    li.appendChild(a);
+    return li;
   }
-  function headRow(d) {
+  function headRow(d, marks) {
     var a = el("div", { "class": "row head", "aria-hidden": "true" });
-    a.appendChild(el("div", {}, "Machine"));
-    var metrics = el("div", { "class": "metrics" });
-    METRICS.forEach(function (mt) {
-      var c = el("div", { "class": "mc" });
-      c.appendChild(el("div", {}, mt.label));
-      var ax = el("div", { "class": "axis" });
-      ax.appendChild(el("span", {}, stamp(d.from)));
-      ax.appendChild(el("span", {}, "now"));
-      c.appendChild(ax);
-      metrics.appendChild(c);
+    a.appendChild(el("span", { "class": "who" }, "Machine"));
+    a.appendChild(el("span", { "class": "state" }, "State"));
+    METRICS.forEach(function (mt) { a.appendChild(el("span", { "class": "m " + mt.key }, mt.label)); });
+    var t = el("span", { "class": "strip" });
+    t.appendChild(el("span", { "class": "cap" }, "CPU, " + SPANS[d.range]));
+    var ax = el("span", { "class": "axis" });
+    marks.forEach(function (mk) {
+      if (mk[1] > 0.8) return;
+      var s = el("span", { "class": "at" }, tickLabel(mk[0], d.to - d.from));
+      s.style.left = (mk[1] * 100) + "%";
+      ax.appendChild(s);
     });
-    a.appendChild(metrics);
-    a.appendChild(el("div", {}, "Reporting, oldest to newest"));
+    ax.appendChild(el("span", { "class": "now" }, "now"));
+    t.appendChild(ax);
+    a.appendChild(t);
     return a;
   }
-  function rank(m) { return m.state === "reporting" ? 1 : 0; }
+  // not reporting first, revoked last, then by name
+  function rank(m) { return m.state === "revoked" ? 2 : m.state === "reporting" ? 1 : 0; }
+  function inOrder(ms) {
+    if (!order || ms.length !== order.size || !ms.every(function (m) { return order.has(m.name); })) {
+      order = new Map(ms.slice().sort(function (a, b) {
+        return rank(a) - rank(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+      }).map(function (m, i) { return [m.name, i]; }));
+    }
+    return ms.slice().sort(function (a, b) { return order.get(a.name) - order.get(b.name); });
+  }
   function overview(d) {
     var wrap = el("div", { "class": "overview" });
     if (!d.machines.length) {
       var e = el("div", { "class": "empty" });
-      e.appendChild(document.createTextNode("No machines yet. Add one with "));
+      e.appendChild(el("p", {}, "No machines yet. Add one with"));
       e.appendChild(el("code", {}, "bin/simetric machine add <name>"));
-      e.appendChild(document.createTextNode(", then run the sender on it."));
+      e.appendChild(el("p", {}, "then run the sender on it. Its line appears here after the first sample."));
       wrap.appendChild(e);
       return wrap;
     }
-    wrap.appendChild(headRow(d));
-    d.machines.slice().sort(function (a, b) {
-      return rank(a) - rank(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-    }).forEach(function (m) { wrap.appendChild(row(m, d)); });
+    var marks = tickMarks(d);
+    wrap.appendChild(headRow(d, marks));
+    var list = el("ul", { "class": "rows" });
+    inOrder(d.machines).forEach(function (m) { list.appendChild(row(m, d, marks)); });
+    wrap.appendChild(list);
+    var key = el("p", { "class": "key" });
+    key.appendChild(el("span", {}, "Dots are CPU, drawn only where the machine reported."));
+    [["part", "more than 1 minute in 10 missing"], ["none", "nothing reported"]].forEach(function (x) {
+      var s = el("span", { "class": "k" });
+      s.appendChild(el("i", { "class": "seg " + x[0], "aria-hidden": "true" }));
+      s.appendChild(document.createTextNode(x[1]));
+      key.appendChild(s);
+    });
+    key.appendChild(el("span", {}, "A framed number is 80% or more, a filled one 90% or more."));
+    wrap.appendChild(key);
     return wrap;
   }
 
@@ -380,7 +485,7 @@
     var L = 36, R = 10, T = 8, B = bottom ? 20 : 4, H = 118 + B;
     var box = el("div", { "class": "chart" });
     var head = el("div", { "class": "t" });
-    head.appendChild(el("b", {}, mt.label + " %"));
+    head.appendChild(el("h3", {}, mt.label + " %"));
     var st = m.stats && m.stats[mt.key];
     var last = m.last;
     if (st) {
@@ -416,8 +521,19 @@
       ne.textContent = m.last ? "no samples in this range" : "no sample yet";
       s.appendChild(ne);
     } else {
-      if (averaged) s.appendChild(svg("path", { "class": "band", d: bandPath(rs, 4 + 2 * (key - 1), 5 + 2 * (key - 1), X, Y), fill: "var(" + mt.color + ")" }));
-      s.appendChild(svg("path", { "class": "line", d: linePath(rs, key, X, Y), stroke: "var(" + mt.color + ")" }));
+      // dots: the band from lowest to highest on averages, else the room under the line
+      var id = "dots-" + mt.key;
+      var defs = svg("defs");
+      var pat = svg("pattern", { id: id, width: 4, height: 4, patternUnits: "userSpaceOnUse" });
+      pat.appendChild(svg("rect", { width: 2, height: 2 }));
+      if (averaged) pat.appendChild(svg("rect", { x: 2, y: 2, width: 2, height: 2 }));
+      defs.appendChild(pat);
+      s.appendChild(defs);
+      var fill = averaged
+        ? bandPath(rs, 4 + 2 * (key - 1), 5 + 2 * (key - 1), X, Y)
+        : rs.map(function (r) { return "M" + f(X(r[0][0])) + " " + f(Y(0)) + "L" + linePath([r], key, X, Y).slice(1) + "V" + f(Y(0)) + "Z"; }).join("");
+      s.appendChild(svg("path", { "class": averaged ? "band" : "under", d: fill, fill: "url(#" + id + ")" }));
+      s.appendChild(svg("path", { "class": "line", d: linePath(rs, key, X, Y) }));
     }
     var cur = svg("line", { "class": "cursor", y1: Y(100), y2: Y(0), visibility: "hidden" });
     s.appendChild(cur);
@@ -441,16 +557,18 @@
   }
   function machineView(m, d) {
     var wrap = el("div", { "class": "machine" });
-    var back = el("a", { "class": "back", href: href(null), "data-fk": "back" }, "← All machines");
-    wrap.appendChild(back);
     var h = el("div", { "class": "mh" });
+    h.appendChild(el("a", { "class": "back", href: href(null), "data-fk": "back" }, "← All machines"));
     h.appendChild(el("h2", {}, m.name));
     h.appendChild(stateEl(m, d));
     wrap.appendChild(h);
 
     var rp = el("div", { "class": "panel" });
-    rp.appendChild(el("h3", {}, "Reporting: " + (m.first ? "first sample " + stamp(m.first) : "no sample yet")));
-    rp.appendChild(repBar(m, d, true));
+    var rh = el("div", { "class": "t" });
+    rh.appendChild(el("h3", {}, "Reporting"));
+    rh.appendChild(el("span", {}, m.first ? "first sample " + stamp(m.first) : "no sample yet"));
+    rp.appendChild(rh);
+    rp.appendChild(repBar(m, d));
     rp.appendChild(shareEl(m));
     var lg = el("div", { "class": "legend" });
     [["full", "every minute reported"], ["part", "some minutes missing"], ["none", "nothing reported"], ["null", "before the first sample"]].forEach(function (x) {
@@ -469,12 +587,12 @@
       "aria-label": "Charts for " + m.name + ". Left and right arrow keys move the cursor through the samples." });
     var cs = window.getComputedStyle(main);
     var inner = main.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
-    var w = inner > 0 ? Math.max(240, Math.floor(inner - 30)) : 640;
+    var w = inner > 0 ? Math.max(240, Math.floor(inner)) : 640;
     var cursors = [];
     METRICS.forEach(function (mt, i) { charts.appendChild(chart(m, d, mt, w, i === METRICS.length - 1, cursors)); });
     wrap.appendChild(charts);
     if (d.averaged) {
-      wrap.appendChild(el("p", { "class": "note" }, "Lines are the average of each " + stepWord(d.step) + "; the faint band behind them runs from the lowest to the highest value in it, so a spike stays visible."));
+      wrap.appendChild(el("p", { "class": "note" }, "Lines are the average of each " + stepWord(d.step) + "; the dotted band behind them runs from the lowest to the highest value in it, so a spike stays visible."));
     }
 
     var pts = m.points, gap = 1.5 * d.step;
@@ -499,12 +617,9 @@
       readout.appendChild(el("span", { "class": "rt" }, label));
       METRICS.forEach(function (mt) {
         var v = el("span", { "class": "rv" });
-        var sw = el("i");
-        sw.style.background = "var(" + mt.color + ")";
-        v.appendChild(sw);
-        var text = mt.label + " " + (p && !gapHit ? pct(p[mt.col]) : "—");
-        v.appendChild(document.createTextNode(text));
-        if (p && !gapHit && d.averaged) v.appendChild(el("span", { "class": "mm" }, " (" + pct(p[4 + 2 * (mt.col - 1)]) + " to " + pct(p[5 + 2 * (mt.col - 1)]) + ")"));
+        v.appendChild(el("span", { "class": "k" }, mt.label + " "));
+        v.appendChild(el("b", {}, p && !gapHit ? pct(p[mt.col]) : "—"));
+        if (d.averaged) v.appendChild(el("span", { "class": "mm" }, p && !gapHit ? " " + pct(p[4 + 2 * (mt.col - 1)]) + " to " + pct(p[5 + 2 * (mt.col - 1)]) : " —"));
         readout.appendChild(v);
       });
     }
@@ -560,6 +675,7 @@
         main.appendChild(nf);
       } else main.appendChild(machineView(m, data));
     } else main.appendChild(overview(data));
+    main.className = route.name != null ? "one" : "all";
     footEl.textContent = "Times are in " + zoneName() + ". " +
       (data ? "Updated " + hm(new Date(data.now * 1000)) +
         (hm(new Date(drawnNow * 1000)) !== hm(new Date(data.now * 1000)) ? " (charts drawn " + hm(new Date(drawnNow * 1000)) + ")" : "") +
@@ -629,6 +745,7 @@
   function onHash() {
     var prevRange = range, prevName = route.name;
     parseHash();
+    order = null;
     if (prevName !== route.name) { cursor = null; document.documentElement.scrollTop = 0; }
     if (prevRange !== range) { failure = null; load(); }
     render();
@@ -642,7 +759,10 @@
     rt = setTimeout(render, 120);
   });
   window.addEventListener("hashchange", onHash);
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) refresh(); });
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) order = null;
+    else refresh();
+  });
   setInterval(function () { if (!document.hidden) refresh(); }, 60000);
 
   width = window.innerWidth;
