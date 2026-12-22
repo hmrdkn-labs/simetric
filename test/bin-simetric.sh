@@ -95,4 +95,42 @@ echo "$rep" | grep -q '^database size:' || fail "report has no database size"
 rep=$($S report --from '2000-01-01T00:00:00Z' --to '2000-01-02')
 echo "$rep" | grep -q '^alpha .*rows     0' || fail "report window ignored"
 if $S report --from "x'; DROP TABLE machines; --" >/dev/null 2>&1; then fail "bad time should be refused"; fi
+# --- alerts
+errf=$STATE/err
+out=$($S machine add gamma 2>"$errf")
+{ [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 1 ] && echo "$out" | grep -Eq '^smt_[0-9a-f]{40}$'; } || fail "add with the alerts note: stdout is not the token alone: $out"
+grep -q "alerts are on for 'gamma'" "$errf" || fail "add does not say that alerts are on"
+grep -q 'bin/simetric machine alerts gamma off' "$errf" || fail "add does not give the command to turn alerts off"
+$S machine list | grep -q '^gamma .*live  alerts on$' || fail "gamma not listed with alerts on"
+
+# column <name> <expression>: one value of that machine's row
+column() { raw "SELECT COALESCE($2, 'null') AS v FROM machines WHERE name = '$1'" | tr -d ' \n' | sed 's/.*"rows":\[\["*\([^]"]*\)"*\]\].*/\1/'; }
+raw "UPDATE machines SET silent_since = 1000 WHERE name IN ('gamma', 'beta')" >/dev/null
+$S machine alerts gamma off 2>/dev/null || fail "alerts off failed"
+[ "$(column gamma silent_since)" = null ] || fail "alerts off did not clear the open alert"
+[ "$(column beta silent_since)" = 1000 ] || fail "alerts off cleared another machine's alert"
+$S machine list | grep -q '^gamma .*alerts off$' || fail "gamma not listed with alerts off"
+$S machine list | grep -q '^beta .*alerts on$' || fail "beta should still have alerts on"
+if $S machine alerts nope off >/dev/null 2>&1; then fail "alerts for an unknown machine should fail"; fi
+if $S machine alerts nope on >/dev/null 2>&1; then fail "alerts on for an unknown machine should fail"; fi
+if $S machine alerts gamma maybe >/dev/null 2>&1; then fail "alerts takes only on or off"; fi
+
+# a new token keeps the setting
+$S machine revoke gamma 2>/dev/null
+$S machine add gamma >/dev/null 2>"$errf"
+[ "$(column gamma alert)" = 0 ] || fail "a new token turned alerts back on"
+grep -q "alerts are off for 'gamma'" "$errf" || fail "re-add does not say that alerts are off"
+$S machine alerts gamma on 2>/dev/null
+$S machine list | grep -q '^gamma .*alerts on$' || fail "gamma not back on"
+
+# a new token keeps an open alert while the machine is still silent, and closes it once it has reported since
+raw "INSERT INTO samples SELECT id, 1000, 1, 1, 1, 2, 1, 2 FROM machines WHERE name = 'gamma'" >/dev/null
+raw "UPDATE machines SET silent_since = 1000 WHERE name = 'gamma'" >/dev/null
+$S machine revoke gamma 2>/dev/null
+$S machine add gamma >/dev/null 2>&1
+[ "$(column gamma silent_since)" = 1000 ] || fail "a new token closed the alert of a machine that is still silent"
+raw "INSERT INTO samples SELECT id, 2000, 1, 1, 1, 2, 1, 2 FROM machines WHERE name = 'gamma'" >/dev/null
+$S machine revoke gamma 2>/dev/null
+$S machine add gamma >/dev/null 2>&1
+[ "$(column gamma silent_since)" = null ] || fail "a new token kept an alert for a silence that had ended"
 echo "bin/simetric: ok"

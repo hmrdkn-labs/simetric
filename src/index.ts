@@ -1,3 +1,4 @@
+import { runAlerts } from "./alerts";
 import { viewerGate } from "./auth";
 import type { Env } from "./env";
 import { runHourly } from "./hourly";
@@ -24,7 +25,14 @@ export default {
     return text(404, "not found\n");
   },
 
-  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
-    await runHourly(env, Date.now());
+  // Every 5 minutes: the alert look. At minute 5 of the hour also the hourly work. Neither stops
+  // the other, and either one failing fails the run.
+  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    const now = Date.now();
+    const jobs = [runAlerts(env, now)];
+    if (new Date(controller.scheduledTime).getUTCMinutes() === 5) jobs.push(runHourly(env, now));
+    const failed = (await Promise.allSettled(jobs)).filter((r) => r.status === "rejected");
+    for (const f of failed) console.error(String(f.reason));
+    if (failed.length) throw failed[0]!.reason;
   },
 } satisfies ExportedHandler<Env>;

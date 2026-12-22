@@ -6,6 +6,15 @@
 <title>simetric: all your machines on one page, no server to run</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' fill='%23f3f3ef'/%3E%3Cpath fill='%2316161a' d='M2 2h4v4H2zM10 2h4v4h-4zM18 2h4v4h-4zM6 6h4v4H6zM14 6h4v4h-4zM22 6h4v4h-4zM2 10h4v4H2zM10 10h4v4h-4zM18 10h4v4h-4zM6 14h4v4H6zM14 14h4v4h-4zM2 18h4v4H2zM10 18h4v4h-4zM6 22h4v4H6z'/%3E%3C/svg%3E">
 <meta name="description" content="CPU, memory and disk for a handful of machines, once a minute, on one page. Free and open source, on your own Cloudflare account, with no server to run.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://getsimetric.hamardikan.com/">
+<meta property="og:title" content="simetric: all your machines on one page, no server to run">
+<meta property="og:description" content="CPU, memory and disk, once a minute. Free and open source, on your own Cloudflare account.">
+<meta property="og:image" content="https://getsimetric.hamardikan.com/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Five machines drawn in dots on a bench. One is only a red outline. Above them: nas has not reported for 3 h 14 min.">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="preload" href="departure-mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="manual-serif-regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="manual-serif-bold.woff2" as="font" type="font/woff2" crossorigin>
@@ -166,7 +175,7 @@
 
 <section id="compare" class="wrap" aria-labelledby="compare-h">
   <h2 id="compare-h">It does less than the others</h2>
-  <p>No alerts, no logs, no traces: three numbers per machine. In return there is no server of your own to look after. If you need more, one of these is the better choice.</p>
+  <p>No logs and no traces: three numbers per machine, and one alert, when a machine goes silent. In return there is no server of your own to look after. If you need more, one of these is the better choice.</p>
   <div class="table-scroll" tabindex="0" role="region" aria-label="simetric compared with Beszel, Netdata and Grafana with Prometheus. Scrolls sideways on narrow screens">
     <table>
       <caption class="sr">simetric compared with Beszel, Netdata and Grafana with Prometheus</caption>
@@ -190,7 +199,7 @@
         </tr>
         <tr>
           <th scope="row">Alerts</th>
-          <td>None.</td>
+          <td>One, optional: silence only. A message when a machine stops reporting and one when it returns, to a webhook that takes plain text, such as ntfy. Nothing on CPU, memory or disk.</td>
           <td>Yes, configurable for most metrics, with many notification services.</td>
           <td>Yes. The README lists over 1,100 stock alerts.</td>
           <td>Yes, in Prometheus alerting rules with Alertmanager, and in Grafana Alerting.</td>

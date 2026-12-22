@@ -64,7 +64,7 @@ build reports are kept out of this repository. Slice 1 was accepted on 2026-12-2
 
 ## 3. Out of scope
 
-Logs, traces, alerts, more metrics, per-disk or per-process detail, R2, user accounts, a
+Logs, traces, alerts (until section 11), more metrics, per-disk or per-process detail, R2, user accounts, a
 dashboard builder, making the repo public, changing `bin/infra-status`.
 
 ## 4. Open: defaults Dika can change
@@ -231,3 +231,59 @@ Where sections 1 to 9 say Wrangler or `wrangler.jsonc`, this section replaces it
 | The Worker builds from `cloudflare.config.ts` with no instance file present. | Example | `cf deploy --dry-run` | `./check types` |
 | `bin/simetric` picks the database by `SIMETRIC_DB_ID`, then `databaseId`, then exact name. | Example | Test with a recording stand-in for `cf` | `./check test` |
 | The config in git holds no database id, team domain or audience tag, and `simetric.config.json` is not in git. | Pattern | Scan | `./check secrets` |
+
+## 11. Slice 4: one alert, when a machine goes silent
+
+Decided by Dika on 2026-12-22, for v1.1.0. One message when a machine goes silent and one when it
+returns, to a webhook address the user sets. A machine that is not always on, such as a personal
+laptop, never alerts.
+
+- **What counts.** Silent is the page's own word: no sample for more than 15 minutes. The Worker
+  looks every 5 minutes, so a message leaves 15 to 21 minutes after the last sample. A return is
+  noticed the same way, within about 5 minutes.
+- **Two messages, no more.** `nas has not reported for 16 min` and
+  `nas is reporting again, after 3 h 14 min`. Nothing repeats while it stays silent. Machines found in
+  the same look share one message, a line each. The message holds names and times only.
+- **Per machine: `bin/simetric machine alerts <name> on|off`.** On by default, and `machine add` says so
+  and gives the command to turn it off: a machine wrongly left on costs one message, a machine wrongly
+  left off fails when it matters. `machine list` shows the setting. Turning it off also forgets an open
+  alert, so no return message follows. A revoked machine and one that never sent a sample never alert.
+- **The address** is a Worker secret, `ALERT_WEBHOOK_URL`, because anyone who knows it can read or send.
+  `"alerts": true` in `simetric.config.json` declares it and is the
+  switch: with `false`, or without the address, nothing is sent and nothing else changes. The message is plain text in a POST, which is what ntfy takes. Discord and Slack want JSON
+  and are not supported yet.
+- **A failed delivery is tried again** at the next look. The alert is recorded only after the address
+  answers 2xx. The address never appears in a log.
+- **What it cannot tell.** Off, asleep and no network look the same. If the Worker or Cloudflare is
+  down, no message comes.
+- **One schedule.** The Worker's single cron trigger becomes every 5 minutes; the hourly work runs on
+  minute 5 of the hour, as before.
+
+| Rule | Question type | Method | Command |
+|---|---|---|---|
+| A machine silent for more than 15 minutes gives one message, and none again until it has returned. | Example | Test | `./check test` |
+| A machine that returns after an alert gives one message with how long it was gone. | Example | Test | `./check test` |
+| A machine with alerts off, revoked, or without any sample never gives a message, neither silent nor returned. | Example | Test | `./check test` |
+| A failed delivery records nothing and is tried again at the next look. | Example | Test | `./check test` |
+| Without the address nothing is sent, and the hourly work runs as before, once an hour. | Example | Test | `./check test` |
+| The migration adds columns only: every machine, token and sample stays. | Example | Test | `./check test` |
+| The address is in no log line and not in git. | Pattern | Test and scan | `./check test`, `./check secrets` |
+
+## 12. Slice 5: the landing page, redesigned
+
+Picked by Dika on 2026-12-22 from twelve first screens. It replaces the page described in 9.3; what
+9.3 says about its address, publishing and loading nothing from another site stands.
+
+- **One signature:** five made-up machines drawn in dots. A machine that goes silent loses its dots, and
+  the sentence above names it in the product's own words. `site/scene.js` holds the facts;
+  `site/signature.js` draws them. The visitor moves the light and stops machines.
+- **Order:** first screen, live demo, what it tells you, who made it and what it has done, cost,
+  comparison, getting it, closing action.
+- **It holds** with scripts off, with reduced motion, by keyboard, in light and dark, from 320 px
+  wide, and for every set of silent machines. Nothing moves by itself after the first two seconds.
+- **`site/preview.png`** is the picture a shared link shows.
+
+| Rule | Question type | Method | Command |
+|---|---|---|---|
+| The page loads nothing from another site. | Pattern | Scan | `./check site` |
+| The sentence, the state words and the picture always agree, and every claim has a source. | Judgment | Review | none |

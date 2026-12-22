@@ -51,7 +51,11 @@ Run from the repo root. It calls `cf d1 raw <database id>` and uses `cf`'s own s
   Existing and revoked: issues a new token, clears `revoked_at`, keeps the samples. Existing and
   live: refuses, exit 1.
 - `machine revoke <name>`: sets `revoked_at`. Unknown name: exit 1.
-- `machine list`: name, created, revoked or live.
+- `machine list`: name, created, revoked or live, `alerts on` or `alerts off`.
+- `machine alerts <name> on|off`: sets `machines.alert`; `off` also clears `silent_since`.
+  Unknown name: exit 1. `machine add` says on stderr how the setting stands and the command to
+  change it. A re-issued token keeps `alert`, and clears `silent_since` only when the machine has
+  a sample after it (that silence has already ended).
 - `report [--from <UTC time>] [--to <UTC time>]` (default: the last 60 minutes): per machine the
   number of rows, first and last sample, largest gap between consecutive samples in the window;
   then the database size in bytes.
@@ -249,3 +253,25 @@ left open must stay far below that, so:
   words and the meters from it. It asks for the full series when the view or range changes and
   then every minute on `1h`, every 10 minutes on `24h`, every 30 minutes on the longer ranges.
   `window.SIMETRIC_SOURCE(range, only)` gets the second argument (`"state"` or undefined).
+
+---
+
+# Alerts (SPEC.md section 11)
+
+- `migrations/0003_alerts.sql`, columns only: `machines.alert INTEGER NOT NULL DEFAULT 1`,
+  `machines.silent_since INTEGER` (time of the last sample when "has not reported" was delivered;
+  NULL: no open alert).
+- Schedule: one trigger, `*/5 * * * *`. Every run does the look; the run whose
+  `scheduledTime` is at minute 5 also does the hourly work. Both run even if one fails, and
+  either failure fails the run.
+- `ALERTS`: a variable, `on` when the instance file has `"alerts": true`, else empty: no query,
+  nothing sent, even when an old address is still on the Worker.
+- `ALERT_WEBHOOK_URL`: a Worker secret, declared only when the instance file has
+  `"alerts": true`. Unset or empty: no query, nothing sent.
+- The look covers machines with `alert = 1` and `revoked_at IS NULL`. Silent: `now − last.ts`
+  over 900 s. One `POST`, body plain text, one line per machine:
+  `<name> has not reported for <duration>` or `<name> is reporting again, after <duration>`
+  (first sample after `silent_since` minus `silent_since`; durations worded as on the page).
+  10 s limit, redirects not followed. `silent_since` changes only after a 2xx.
+- A machine with an open alert that returned and is silent again by the time of a look: nothing
+  is sent, and `silent_since` moves to its newest sample.

@@ -5,6 +5,7 @@
 #   simetric machine add <name>      prints a new token (and nothing else) on stdout
 #   simetric machine revoke <name>
 #   simetric machine list
+#   simetric machine alerts <name> on|off   alerts when the machine goes silent (on by default)
 #   simetric migrate                 applies migrations/ to the database (safe to repeat)
 #   simetric report [--from <UTC time>] [--to <UTC time>]
 # Which database: SIMETRIC_DB_ID if set; else "databaseId" in the instance file; else the D1
@@ -40,6 +41,7 @@ usage() {
 usage: simetric machine add <name>
        simetric machine revoke <name>
        simetric machine list
+       simetric machine alerts <name> on|off
        simetric migrate
        simetric report [--from <UTC time>] [--to <UTC time>]
 U
@@ -135,7 +137,10 @@ machine_add() {
   case "$state" in
     live) die "machine '$name' already exists and is live; revoke it first to issue a new token" ;;
     revoked)
-      sql "UPDATE machines SET token_hash = '$hash', revoked_at = NULL WHERE name = '$name'"
+      # An open alert stays while the machine is still silent (a new token does not make it report;
+      # closing would send the same "has not reported" again). It is closed when a sample after
+      # silent_since shows that silence already ended, so no old return is told after the re-issue.
+      sql "UPDATE machines SET token_hash = '$hash', revoked_at = NULL, silent_since = CASE WHEN EXISTS (SELECT 1 FROM samples WHERE machine_id = machines.id AND ts > machines.silent_since) THEN NULL ELSE silent_since END WHERE name = '$name'"
       echo "machine '$name' was revoked; new token issued, samples kept" >&2
       ;;
     '')
@@ -144,6 +149,12 @@ machine_add() {
       ;;
     *) die "unexpected answer from the database" ;;
   esac
+  sql "SELECT alert AS l FROM machines WHERE name = '$name'"
+  if [ "$(lines)" = 0 ]; then
+    echo "alerts are off for '$name'; to turn them on: bin/simetric machine alerts $name on" >&2
+  else
+    echo "alerts are on for '$name' (sent only if this copy has an alert address). For a machine that is not always on: bin/simetric machine alerts $name off" >&2
+  fi
   printf '%s\n' "$token"
 }
 
@@ -161,8 +172,22 @@ machine_revoke() {
   esac
 }
 
+machine_alerts() {
+  need_name "$@"
+  name=$1
+  case "$2" in
+    on) set_to='alert = 1' ;;
+    off) set_to='alert = 0, silent_since = NULL' ;;
+    *) usage ;;
+  esac
+  sql "SELECT name AS l FROM machines WHERE name = '$name'"
+  [ -n "$(lines)" ] || die "no machine named '$name'"
+  sql "UPDATE machines SET $set_to WHERE name = '$name'"
+  echo "alerts $2 for '$name'" >&2
+}
+
 machine_list() {
-  sql "SELECT printf('%-24s created %s  %s', name, datetime(created_at, 'unixepoch'), CASE WHEN revoked_at IS NULL THEN 'live' ELSE 'revoked ' || datetime(revoked_at, 'unixepoch') END) AS l FROM machines ORDER BY name"
+  sql "SELECT printf('%-24s created %s  %s  alerts %s', name, datetime(created_at, 'unixepoch'), CASE WHEN revoked_at IS NULL THEN 'live' ELSE 'revoked ' || datetime(revoked_at, 'unixepoch') END, CASE WHEN alert = 1 THEN 'on' ELSE 'off' END) AS l FROM machines ORDER BY name"
   lines
 }
 
@@ -213,6 +238,7 @@ case "$1" in
       add) [ $# -eq 1 ] || usage; machine_add "$@" ;;
       revoke) [ $# -eq 1 ] || usage; machine_revoke "$@" ;;
       list) [ $# -eq 0 ] || usage; machine_list ;;
+      alerts) [ $# -eq 2 ] || usage; machine_alerts "$@" ;;
       *) usage ;;
     esac
     ;;

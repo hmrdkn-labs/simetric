@@ -17,6 +17,8 @@ interface Instance {
   accessAud?: string;
   /** Days to keep minute rows. Hourly rows are kept forever. Default 90. */
   retentionDays?: number;
+  /** Alerts when a machine goes silent. Declares the secret ALERT_WEBHOOK_URL (see the README). */
+  alerts?: boolean;
 }
 
 const file = process.env.SIMETRIC_CONFIG ?? new URL("./simetric.config.json", import.meta.url).pathname;
@@ -36,8 +38,8 @@ export default defineConfig(({ mode }) => {
     // The page must only be reachable on one address, behind the viewer gate.
     workersDev: !my.domain,
     domains: my.domain ? [my.domain] : [],
-    // Hourly run: writes hourly rows, then deletes old minute rows.
-    triggers: [triggers.scheduled({ schedule: "5 * * * *" })],
+    // Every 5 minutes: the alert look; at minute 5 of the hour also the hourly work (src/index.ts).
+    triggers: [triggers.scheduled({ schedule: "*/5 * * * *" })],
     env: {
       DB: bindings.d1(databaseId ? { name, id: databaseId } : { name }),
       RETENTION_DAYS: bindings.text(String(my.retentionDays ?? 90)),
@@ -45,6 +47,10 @@ export default defineConfig(({ mode }) => {
       ACCESS_AUD: bindings.text(my.accessAud ?? ""),
       // Without Access, the page's password. Its value is never in a file in git (see the README).
       ...(access ? {} : { VIEW_PASSWORD: bindings.secret() }),
+      // The switch: the secret stays on the Worker after "alerts" goes back to false.
+      ALERTS: bindings.text(my.alerts ? "on" : ""),
+      // Declared only when asked for: a deploy requires every declared secret.
+      ...(my.alerts ? { ALERT_WEBHOOK_URL: bindings.secret() } : {}),
     },
   },
   };
