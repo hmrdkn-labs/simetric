@@ -21,8 +21,30 @@ export const LOOK_SQL = `
   WHERE m.alert = 1 AND m.revoked_at IS NULL
   ORDER BY m.name`;
 
-/** POSTs the text. Throws on anything but a 2xx, with a message that never holds the address. */
-async function deliver(url: string, body: string): Promise<void> {
+/** Delivers the lines as one message, or throws. What it throws never holds an address. */
+type Deliver = (lines: string[]) => Promise<void>;
+
+/** Email when it is set up, else the webhook, else null. */
+function receiver(env: Env): Deliver | null {
+  const [to, from, url] = [setVar(env.ALERT_TO), setVar(env.ALERT_FROM), setVar(env.ALERT_WEBHOOK_URL)];
+  if (env.EMAIL && to && from) return (lines) => mail(env.EMAIL!, to, from, lines);
+  if (url) return (lines) => post(url, lines.join("\n"));
+  return null;
+}
+
+async function mail(email: SendEmail, to: string, from: string, lines: string[]): Promise<void> {
+  const subject = lines.length > 1 ? `${lines[0]}, and ${lines.length - 1} more` : lines[0]!;
+  try {
+    await email.send({ to, from: { email: from, name: "simetric" }, subject, text: lines.join("\n") });
+  } catch (e) {
+    // The error's own message can quote an address; its code cannot.
+    const code = e instanceof Error ? ((e as { code?: unknown }).code ?? e.name) : "unknown error";
+    throw new Error(`alert not delivered: the email was refused (${String(code)})`);
+  }
+}
+
+/** Throws on anything but a 2xx. */
+async function post(url: string, body: string): Promise<void> {
   let res: Response;
   try {
     res = await fetch(url, { method: "POST", body, redirect: "manual", signal: AbortSignal.timeout(TIME_LIMIT_MS) });
@@ -35,13 +57,13 @@ async function deliver(url: string, body: string): Promise<void> {
 }
 
 /**
- * One look (SPEC 11): tells the webhook which machines went silent or returned, all in one POST,
- * and records that only after a 2xx. Does nothing when alerts are off or
- * there is no address: a deploy keeps an old secret, so the address alone does not mean on.
+ * One look (SPEC 11): tells which machines went silent or returned, all in one message, and records
+ * that only once it is delivered. Does nothing when alerts are off or there is no receiver: a deploy
+ * keeps an old secret, so an address alone does not mean on.
  */
 export async function runAlerts(env: Env, nowMs: number): Promise<void> {
-  const url = setVar(env.ALERT_WEBHOOK_URL);
-  if (!setVar(env.ALERTS) || !url) return;
+  const deliver = receiver(env);
+  if (!setVar(env.ALERTS) || !deliver) return;
   const now = Math.floor(nowMs / 1000);
   const { results } = await env.DB.prepare(LOOK_SQL).all<Row>();
 
@@ -71,6 +93,6 @@ export async function runAlerts(env: Env, nowMs: number): Promise<void> {
 
   if (moved.length) await env.DB.batch(moved);
   if (!lines.length) return;
-  await deliver(url, lines.join("\n"));
+  await deliver(lines);
   await env.DB.batch(told);
 }

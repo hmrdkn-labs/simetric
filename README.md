@@ -147,32 +147,30 @@ every 5 minutes, so the first message leaves 15 to 21 minutes after the last sam
 return is told within about 5 minutes. Nothing repeats while a machine stays silent. Machines
 found in the same look share one message, a line each. The message holds names and times only.
 
-The message is a plain text `POST` to an address you choose. That is what
-[ntfy](https://docs.ntfy.sh/publish/) takes, and the steps below use its public server,
-`ntfy.sh`. Discord and Slack want JSON and are not supported.
+They come by **email, through your own Cloudflare account**: free on every plan, because they go
+to an address you have confirmed. It needs a domain on that account with
+[Email Routing](https://developers.cloudflare.com/email-service/configuration/domains/) on.
+Without a domain, or for another app, use [a webhook](#alerts-to-a-webhook) instead.
 
 A copy that is already running updates first (`git pull`, `bun install`). Then, from the
 repository root:
 
-1. **Install the ntfy app** on your phone
-   ([Android and iOS](https://docs.ntfy.sh/subscribe/phone/)).
-2. **Make a long random topic name** and put the address in `.secrets`, which git ignores:
+1. **Confirm your address:** in the Cloudflare dashboard, Compute, Email Service, Email Routing.
+   Onboard your domain if it is not there yet. Do not do this for a domain whose email is handled
+   by another provider: that would need moving it. Under Destination Addresses, add your own
+   address and press the link in the email you get.
+2. **Turn alerts on for this copy,** in `simetric.config.json`:
 
-   ```sh
-   topic="simetric-$(openssl rand -hex 16)"
-   (umask 077; printf 'ALERT_WEBHOOK_URL=https://ntfy.sh/%s\n' "$topic" >>.secrets)
-   chmod 600 .secrets
-   echo "$topic"
+   ```json
+   "alerts": true,
+   "alertTo": "you@gmail.com",
+   "alertFrom": "simetric@example.com"
    ```
 
-   In the app, subscribe to the topic it printed. **The name must be random:** on ntfy's public
-   server there is no sign-up, so the name is the only lock. Anyone who knows or guesses it can
-   read your messages and send you false ones. `ntfy.sh` also sees the messages, and by default
-   keeps them for 12 hours.
-3. **Turn alerts on for this copy:** in `simetric.config.json` set `"alerts": true` (add the line
-   if it is not there).
-4. **Update the tables:** `bin/simetric migrate`.
-5. **Turn alerts off for machines that are not always on,** such as a personal laptop, **before
+   `alertTo` is the address you confirmed. `alertFrom` is any name at your domain; it does not have
+   to exist.
+3. **Update the tables:** `bin/simetric migrate`.
+4. **Turn alerts off for machines that are not always on,** such as a personal laptop, **before
    you deploy.** Alerts are on for every machine otherwise, and the first look reports every one
    that is silent.
 
@@ -181,15 +179,8 @@ repository root:
    bin/simetric machine list
    ```
 
-6. **Deploy:**
-
-   ```sh
-   node_modules/.bin/cf deploy --secrets-file .secrets
-   ```
-
-   Later deploys keep the address, so plain `cf deploy` is enough. A password set earlier stays.
-7. **See that it works.** First the phone: `curl -d test "https://ntfy.sh/$topic"` should show a
-   notification. Then the whole path: stop the sender on one machine that has alerts on, wait
+5. **Deploy:** `node_modules/.bin/cf deploy`
+6. **See that it works:** stop the sender on one machine that has alerts on, wait
    about 20 minutes for the first message, start it again, and wait about 5 minutes for the
    second.
 
@@ -198,22 +189,36 @@ repository root:
    | Linux | `crontab -e`, put `#` before the `simetric` line | remove the `#` |
    | macOS | `launchctl bootout gui/$(id -u)/com.simetric.send` | `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.simetric.send.plist` |
 
-   A delivery the address does not accept (no 2xx within 10 seconds; redirects are not
-   followed) makes that scheduled run fail and is tried again at the next look. The Worker's
-   log names the status or the kind of error, never the address.
+   No email? Look in the spam folder first. A refused message makes that scheduled run fail and is
+   tried again at the next look; the Worker's log (dashboard, the Worker, Observability) says
+   `alert not delivered` and why, never an address.
 
 To stop alerts for one machine, `bin/simetric machine alerts <name> off` (this also forgets an
 open alert, so no return message follows). To stop them altogether, set `"alerts": false` in
-`simetric.config.json` and deploy. The address stays on the Worker, unused, until you delete it:
-
-```sh
-node_modules/.bin/cf workers secrets delete ALERT_WEBHOOK_URL --worker simetric
-```
+`simetric.config.json` and deploy.
 
 **What it cannot tell.** Off, asleep and no network look the same. If the Worker, D1 or
-Cloudflare is down, no message comes, so no message does not prove that all is well. A 2xx from
-the address does not prove your phone showed it. And it is silence only: a full disk or a busy
+Cloudflare is down, no message comes, so no message does not prove that all is well. An accepted
+message does not prove that you saw it. And it is silence only: a full disk or a busy
 CPU sends nothing.
+
+### Alerts to a webhook
+
+Instead of email, the same text can go as a plain text `POST` to an address you choose, such as
+your own [ntfy](https://docs.ntfy.sh/install/) server. **The public `ntfy.sh` did not work for us:** it
+limits free use by the sender's network address, and Workers share theirs with many others, so it
+answered 429. Discord and Slack want JSON and are not supported.
+
+Leave `alertTo` and `alertFrom` empty, set `"alerts": true`, put the address in `.secrets` (git
+ignores it; anyone who knows it can send you messages), and give that file to the deploy:
+
+```sh
+(umask 077; echo 'ALERT_WEBHOOK_URL=<your address>' >>.secrets)
+node_modules/.bin/cf deploy --secrets-file .secrets
+```
+
+It must answer 2xx within 10 seconds; redirects are not followed. Later deploys keep the address.
+After you stop using it, `node_modules/.bin/cf workers secrets delete ALERT_WEBHOOK_URL --worker simetric`.
 
 ## How it works
 

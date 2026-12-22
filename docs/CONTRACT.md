@@ -266,12 +266,16 @@ left open must stay far below that, so:
   either failure fails the run.
 - `ALERTS`: a variable, `on` when the instance file has `"alerts": true`, else empty: no query,
   nothing sent, even when an old address is still on the Worker.
-- `ALERT_WEBHOOK_URL`: a Worker secret, declared only when the instance file has
-  `"alerts": true`. Unset or empty: no query, nothing sent.
+- Email: the binding `EMAIL` (`send_email`, limited to one sender and one recipient) and the variables
+  `ALERT_TO` and `ALERT_FROM`, set when the instance file has `alertTo` and `alertFrom`. One without
+  the other stops the deploy. Subject: the first line, and `, and N more`. Text: all lines.
+- `ALERT_WEBHOOK_URL`: a Worker secret, declared only when alerts are on without email. Used only
+  without email. With neither receiver: no query, nothing sent.
 - The look covers machines with `alert = 1` and `revoked_at IS NULL`. Silent: `now − last.ts`
-  over 900 s. One `POST`, body plain text, one line per machine:
+  over 900 s. One message, plain text, one line per machine:
   `<name> has not reported for <duration>` or `<name> is reporting again, after <duration>`
   (first sample after `silent_since` minus `silent_since`; durations worded as on the page).
-  10 s limit, redirects not followed. `silent_since` changes only after a 2xx.
+  The webhook gets a `POST`: 10 s limit, redirects not followed, a 2xx means delivered.
+  `silent_since` changes only after delivery.
 - A machine with an open alert that returned and is silent again by the time of a look: nothing
   is sent, and `silent_since` moves to its newest sample.

@@ -3,5 +3,7 @@
   "domain": "metrics.example.com",
   "accessTeamDomain": "",
   "accessAud": "",
-  "alerts": false
+  "alerts": false,
+  "alertTo": "",
+  "alertFrom": ""
 }

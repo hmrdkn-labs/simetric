@@ -17,8 +17,13 @@ interface Instance {
   accessAud?: string;
   /** Days to keep minute rows. Hourly rows are kept forever. Default 90. */
   retentionDays?: number;
-  /** Alerts when a machine goes silent. Declares the secret ALERT_WEBHOOK_URL (see the README). */
+  /** Alerts when a machine goes silent (see the README). Without the two addresses below, they go to a
+   *  webhook, and the deploy needs the secret ALERT_WEBHOOK_URL. */
   alerts?: boolean;
+  /** Alerts by email, to a destination address you verified in Cloudflare Email Routing. */
+  alertTo?: string;
+  /** The sender of those emails: any address at a domain of yours that has Email Routing. */
+  alertFrom?: string;
 }
 
 const file = process.env.SIMETRIC_CONFIG ?? new URL("./simetric.config.json", import.meta.url).pathname;
@@ -28,6 +33,8 @@ export default defineConfig(({ mode }) => {
   const my: Instance = mode !== "test" && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
   const name = my.name ?? "simetric";
   const access = Boolean(my.accessTeamDomain && my.accessAud);
+  if (my.alerts && Boolean(my.alertTo) !== Boolean(my.alertFrom)) throw new Error("simetric.config.json: alertTo and alertFrom go together");
+  const email = my.alerts && my.alertTo && my.alertFrom ? { to: my.alertTo, from: my.alertFrom } : null;
   // `cf dev` (mode "development") uses the local database that `SIMETRIC_LOCAL=1 bin/simetric` fills.
   const databaseId = mode === "development" ? "00000000-0000-4000-8000-000000000000" : my.databaseId;
   return {
@@ -51,8 +58,12 @@ export default defineConfig(({ mode }) => {
       ...(access ? {} : { VIEW_PASSWORD: bindings.secret() }),
       // The switch: the secret stays on the Worker after "alerts" goes back to false.
       ALERTS: bindings.text(my.alerts ? "on" : ""),
-      // Declared only when asked for: a deploy requires every declared secret.
-      ...(my.alerts ? { ALERT_WEBHOOK_URL: bindings.secret() } : {}),
+      ALERT_TO: bindings.text(email?.to ?? ""),
+      ALERT_FROM: bindings.text(email?.from ?? ""),
+      // The binding itself can send from this one address to this one address only.
+      ...(email ? { EMAIL: bindings.sendEmail({ destinationAddress: email.to, allowedSenderAddresses: [email.from] }) } : {}),
+      // Declared only when needed: a deploy requires every declared secret.
+      ...(my.alerts && !email ? { ALERT_WEBHOOK_URL: bindings.secret() } : {}),
     },
   },
   };

@@ -211,6 +211,63 @@ describe("a delivery that fails", () => {
   });
 });
 
+describe("alerts by email", () => {
+  const TO = "me@example.com", FROM = "simetric@example.com";
+  let sent: unknown[];
+  let refuse: Error | null;
+  const mailLook = (ts: number, over: Partial<Env> = {}) => {
+    const EMAIL = { send: async (m: unknown) => {
+      sent.push(m);
+      if (refuse) throw refuse;
+      return { messageId: "1" };
+    } } as unknown as SendEmail;
+    return runAlerts(e({ EMAIL, ALERT_TO: TO, ALERT_FROM: FROM, ...over }), ts * 1000);
+  };
+  beforeEach(() => {
+    sent = [];
+    refuse = null;
+  });
+
+  it("sends one email, not the webhook, and one when it returns", async () => {
+    const m = await addMachine("nas");
+    await put(m.id, T);
+    await mailLook(T + 16 * MIN);
+    await mailLook(T + 21 * MIN);
+    await put(m.id, T + 30 * MIN);
+    await mailLook(T + 31 * MIN);
+    const words = ["nas has not reported for 16 min", "nas is reporting again, after 30 min"];
+    expect(sent).toEqual(words.map((w) => ({ to: TO, from: { email: FROM, name: "simetric" }, subject: w, text: w })));
+    expect(got).toEqual([]);
+  });
+
+  it("puts several machines in one email, a line each", async () => {
+    for (const name of ["a", "b", "c"]) await put((await addMachine(name)).id, T);
+    await mailLook(T + 20 * MIN);
+    expect(sent).toMatchObject([{
+      subject: "a has not reported for 20 min, and 2 more",
+      text: "a has not reported for 20 min\nb has not reported for 20 min\nc has not reported for 20 min",
+    }]);
+  });
+
+  it("that is refused records nothing, is tried again, and names the code but no address", async () => {
+    const m = await addMachine("nas");
+    await put(m.id, T);
+    refuse = Object.assign(new Error(`${TO} is not verified`), { code: "E_RECIPIENT_NOT_ALLOWED" });
+    await expect(mailLook(T + 16 * MIN)).rejects.toThrow(new Error("alert not delivered: the email was refused (E_RECIPIENT_NOT_ALLOWED)"));
+    expect(await silentSince("nas")).toBeNull();
+    refuse = null;
+    await mailLook(T + 21 * MIN);
+    expect(sent.length).toBe(2);
+    expect(await silentSince("nas")).toBe(T);
+  });
+
+  it("is off when alerts are off", async () => {
+    await put((await addMachine("nas")).id, T);
+    await mailLook(T + 20 * MIN, { ALERTS: "" });
+    expect(sent).toEqual([]);
+  });
+});
+
 describe("the scheduled run", () => {
   const at = (iso: string) => ({ scheduledTime: Date.parse(iso) }) as ScheduledController;
   const stale = async () => {

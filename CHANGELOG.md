@@ -4,9 +4,11 @@ What changes for someone who runs a copy. Newest first.
 
 ## Unreleased
 
-- **One alert, when a machine goes silent** (optional): a plain text message to a webhook such
-  as [ntfy](README.md#alerts), and one when it returns. `bin/simetric machine alerts <name>
+- **One alert, when a machine goes silent** (optional): an [email](README.md#alerts), sent free
+  through your own Cloudflare account, and one when it returns. Or a webhook. `bin/simetric machine alerts <name>
   on|off`; on by default. `machine list` shows the setting.
+- **A new page:** one line per machine, silent ones first, CPU over time in dots where samples
+  arrived and nothing where they did not.
 - **A new D1 migration** (`migrations/0003_alerts.sql`, two columns added to `machines`).
   **Every copy that updates runs `bin/simetric migrate`, before the deploy**, with or without
   alerts: the new `bin/simetric` needs the columns too.
@@ -78,7 +80,7 @@ repository root.
 
    If you want [alerts](README.md#alerts), set them up now, before you deploy.
 
-5. **Deploy**, after checking `name` once more (with alerts, add `--secrets-file .secrets`):
+5. **Deploy**, after checking `name` once more (alerts to a webhook also need `--secrets-file .secrets`):
 
    ```sh
    node_modules/.bin/cf deploy

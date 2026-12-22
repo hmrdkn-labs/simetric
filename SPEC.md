@@ -133,9 +133,9 @@ Three questions, in the order a person asks them:
 1. **Is everything all right now?** One sentence at the top: "All 5 machines reporting", or
    "laptop has not reported for 14 min". Never colour alone: a word goes with every dot.
 2. **Which machine, and since when?** One row per machine, all rows on the same time axis:
-   name and state, the three current values as short meters (amber from 80%, red from 90%), a
-   sparkline per metric for the chosen range, and a reporting bar (below). Sorted by name;
-   machines that are not reporting float to the top.
+   name and state, the three current values as numbers (framed from 80%, filled red from 90%), and
+   one strip for the chosen range: CPU in dots, drawn only where samples arrived, with a mark under
+   missing time. Silent machines first, then late ones, then by name.
 3. **What happened on it?** Choosing a row opens that machine (`#/m/<name>`, the back button
    works): three large charts stacked on one time axis with one shared cursor that reads all
    three values at a time; on ranges drawn from averages, a faint band from the minimum to the
@@ -235,7 +235,7 @@ Where sections 1 to 9 say Wrangler or `wrangler.jsonc`, this section replaces it
 ## 11. Slice 4: one alert, when a machine goes silent
 
 Decided by Dika on 2026-12-22, for v1.1.0. One message when a machine goes silent and one when it
-returns, to a webhook address the user sets. A machine that is not always on, such as a personal
+returns, by email or to a webhook the user sets. A machine that is not always on, such as a personal
 laptop, never alerts.
 
 - **What counts.** Silent is the page's own word: no sample for more than 15 minutes. The Worker
@@ -248,12 +248,15 @@ laptop, never alerts.
   and gives the command to turn it off: a machine wrongly left on costs one message, a machine wrongly
   left off fails when it matters. `machine list` shows the setting. Turning it off also forgets an open
   alert, so no return message follows. A revoked machine and one that never sent a sample never alert.
-- **The address** is a Worker secret, `ALERT_WEBHOOK_URL`, because anyone who knows it can read or send.
-  `"alerts": true` in `simetric.config.json` declares it and is the
-  switch: with `false`, or without the address, nothing is sent and nothing else changes. The message is plain text in a POST, which is what ntfy takes. Discord and Slack want JSON
-  and are not supported yet.
-- **A failed delivery is tried again** at the next look. The alert is recorded only after the address
-  answers 2xx. The address never appears in a log.
+- **By email first,** through Cloudflare's own sending, decided by Dika on 2026-12-23: ntfy.sh, the
+  first choice, answered 429 to the Worker, because it limits by network address and Workers share theirs.
+  `alertTo` and `alertFrom` in `simetric.config.json`; the binding can send only from the one to the other.
+- **Or a webhook:** a Worker secret, `ALERT_WEBHOOK_URL`, because anyone who knows it can send. Plain text in a
+  POST. Discord and Slack want JSON and are not supported.
+- **`"alerts": true` is the switch.** With `false`, or without a receiver, nothing is sent and nothing
+  else changes.
+- **A failed delivery is tried again** at the next look. The alert is recorded only after the message
+  was accepted. No address appears in a log.
 - **What it cannot tell.** Off, asleep and no network look the same. If the Worker or Cloudflare is
   down, no message comes.
 - **One schedule.** The Worker's single cron trigger becomes every 5 minutes; the hourly work runs on
@@ -265,9 +268,9 @@ laptop, never alerts.
 | A machine that returns after an alert gives one message with how long it was gone. | Example | Test | `./check test` |
 | A machine with alerts off, revoked, or without any sample never gives a message, neither silent nor returned. | Example | Test | `./check test` |
 | A failed delivery records nothing and is tried again at the next look. | Example | Test | `./check test` |
-| Without the address nothing is sent, and the hourly work runs as before, once an hour. | Example | Test | `./check test` |
+| Without a receiver nothing is sent, and the hourly work runs as before, once an hour. | Example | Test | `./check test` |
 | The migration adds columns only: every machine, token and sample stays. | Example | Test | `./check test` |
-| The address is in no log line and not in git. | Pattern | Test and scan | `./check test`, `./check secrets` |
+| No address is in a log line, and the webhook is not in git. | Pattern | Test and scan | `./check test`, `./check secrets` |
 
 ## 12. Slice 5: the landing page, redesigned
 
