@@ -30,9 +30,10 @@ repository root.
    git restore wrangler.jsonc
    ```
 
-   Then:
+   Then (the first line matters if you checked out the `v1.0.0` tag):
 
    ```sh
+   git switch main
    git pull
    ```
 
