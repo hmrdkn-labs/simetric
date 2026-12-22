@@ -1,3 +1,4 @@
+@font-face { font-family: "Departure"; src: url("__FACE__") format("woff2"); }
 :root {
   color-scheme: light dark;
   --bg: #f4f5f7; --card: #fff; --fg: #14171c; --muted: #576070; --line: #dde1e7; --grid: #e8ebef;

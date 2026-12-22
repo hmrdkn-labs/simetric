@@ -10,7 +10,9 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => readFileSync(join(root, p), "utf8");
 const shell = read("page/page.html");
-const css = read("page/page.css").trimEnd();
+// The page loads nothing, so its typeface travels inside it.
+const face = readFileSync(join(root, "site/departure-mono.woff2")).toString("base64");
+const css = read("page/page.css").trimEnd().replace("__FACE__", () => `data:font/woff2;base64,${face}`);
 const js = read("page/page.js").trimEnd();
 const demo = read("page/demo-data.js").trimEnd();
 
