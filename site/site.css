@@ -225,3 +225,6 @@ footer { margin-top: var(--s9); padding-block: var(--s5) var(--s7); border-top: 
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
 #compare > h2 + p { margin-top: var(--s3); }
+
+/* The second sentence of the headline stays whole when it fits. */
+h1 span { display: inline-block; }
