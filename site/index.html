@@ -4,9 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>simetric: all your machines on one page, no server to run</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Cpath d='M5 21l5-6 4 3 5-9 4 7 4-3' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' fill='%23f3f3ef'/%3E%3Cpath fill='%2316161a' d='M2 2h4v4H2zM10 2h4v4h-4zM18 2h4v4h-4zM6 6h4v4H6zM14 6h4v4h-4zM22 6h4v4h-4zM2 10h4v4H2zM10 10h4v4h-4zM18 10h4v4h-4zM6 14h4v4H6zM14 14h4v4h-4zM2 18h4v4H2zM10 18h4v4h-4zM6 22h4v4H6z'/%3E%3C/svg%3E">
 <meta name="description" content="CPU, memory and disk for a handful of machines, once a minute, on one page. Free and open source, on your own Cloudflare account, with no server to run.">
+<link rel="preload" href="departure-mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="site.css">
+<script>document.documentElement.className = "js";</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
@@ -32,13 +34,53 @@
 
   <!-- The signature. The sentence and the list are the finished still picture without a script. -->
   <div class="signature" id="signature">
-    <p class="sentence bad" id="sentence">nas has not reported for 3&nbsp;h 14&nbsp;min</p>
+    <p class="sentence bad" id="sentence"><span class="who silent">nas</span> has not reported for 3&nbsp;h 14&nbsp;min</p>
     <ul class="machines" id="machines">
-      <li data-machine="db-1"><span class="name">db-1</span> <span class="state">reporting</span></li>
-      <li data-machine="edge"><span class="name">edge</span> <span class="state">reporting</span></li>
-      <li data-machine="laptop"><span class="name">laptop</span> <span class="state">reporting</span></li>
-      <li data-machine="nas"><span class="name">nas</span> <span class="state">silent</span></li>
-      <li data-machine="web-1"><span class="name">web-1</span> <span class="state">reporting</span></li>
+      <li data-machine="db-1" data-state="reporting">
+        <span class="art"><picture>
+          <source media="(max-width: 799px) and (prefers-color-scheme: dark)" srcset="still/db-1-narrow-dark.png">
+          <source media="(max-width: 799px)" srcset="still/db-1-narrow-light.png">
+          <source media="(prefers-color-scheme: dark)" srcset="still/db-1-wide-dark.png">
+          <img src="still/db-1-wide-light.png" alt="">
+        </picture></span>
+        <span class="name">db-1</span> <span class="state">reporting</span> <span class="share"><b>100%</b> of last 24 h</span>
+      </li>
+      <li data-machine="edge" data-state="reporting">
+        <span class="art"><picture>
+          <source media="(max-width: 799px) and (prefers-color-scheme: dark)" srcset="still/edge-narrow-dark.png">
+          <source media="(max-width: 799px)" srcset="still/edge-narrow-light.png">
+          <source media="(prefers-color-scheme: dark)" srcset="still/edge-wide-dark.png">
+          <img src="still/edge-wide-light.png" alt="">
+        </picture></span>
+        <span class="name">edge</span> <span class="state">reporting</span> <span class="share"><b>100%</b> of last 24 h</span>
+      </li>
+      <li data-machine="laptop" data-state="reporting">
+        <span class="art"><picture>
+          <source media="(max-width: 799px) and (prefers-color-scheme: dark)" srcset="still/laptop-narrow-dark.png">
+          <source media="(max-width: 799px)" srcset="still/laptop-narrow-light.png">
+          <source media="(prefers-color-scheme: dark)" srcset="still/laptop-wide-dark.png">
+          <img src="still/laptop-wide-light.png" alt="">
+        </picture></span>
+        <span class="name">laptop</span> <span class="state">reporting</span> <span class="share"><b>70.8%</b> of last 24 h</span>
+      </li>
+      <li data-machine="nas" data-state="silent">
+        <span class="art"><picture>
+          <source media="(max-width: 799px) and (prefers-color-scheme: dark)" srcset="still/nas-narrow-dark.png">
+          <source media="(max-width: 799px)" srcset="still/nas-narrow-light.png">
+          <source media="(prefers-color-scheme: dark)" srcset="still/nas-wide-dark.png">
+          <img src="still/nas-wide-light.png" alt="">
+        </picture></span>
+        <span class="name">nas</span> <span class="state">silent</span> <span class="share"><b>86.5%</b> of last 24 h</span>
+      </li>
+      <li data-machine="web-1" data-state="reporting">
+        <span class="art"><picture>
+          <source media="(max-width: 799px) and (prefers-color-scheme: dark)" srcset="still/web-1-narrow-dark.png">
+          <source media="(max-width: 799px)" srcset="still/web-1-narrow-light.png">
+          <source media="(prefers-color-scheme: dark)" srcset="still/web-1-wide-dark.png">
+          <img src="still/web-1-wide-light.png" alt="">
+        </picture></span>
+        <span class="name">web-1</span> <span class="state">reporting</span> <span class="share"><b>100%</b> of last 24 h</span>
+      </li>
     </ul>
     <p class="hint" id="hint" hidden>Stop a machine, or start it again. Time then runs fast: four minutes a second. <button type="button" id="skip" hidden>Skip</button></p>
     <p class="made-up">Made-up machines.</p>
