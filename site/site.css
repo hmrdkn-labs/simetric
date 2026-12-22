@@ -1,4 +1,4 @@
-@font-face { font-family: "Departure"; src: url("departure-mono.woff2") format("woff2"); font-display: block; }
+@font-face { font-family: "Departure"; src: url("departure-mono.woff2") format("woff2"); font-display: swap; }
 /* a subset of Charis (OFL); "optional" so that a late face never moves the page */
 @font-face { font-family: "Manual Serif"; src: url("manual-serif-regular.woff2") format("woff2"); font-display: optional; }
 @font-face { font-family: "Manual Serif"; src: url("manual-serif-bold.woff2") format("woff2"); font-weight: 700; font-display: optional; }
@@ -12,7 +12,7 @@
   --wash: #e8e8e2;
   --accent: #1438c4;
   --on-accent: #ffffff;
-  --green: #157f3b;
+  --green: #137535;
   --amber: #9a5b00;
   --red: #c01a1a;
 
@@ -90,8 +90,7 @@ h1 { font-size: 46px; max-width: 22ch; }
 .sentence { font: 44px/1.25 var(--pix); height: 120px; align-content: center; text-wrap: balance; font-variant-numeric: tabular-nums; }
 .sentence.many { font-size: 33px; line-height: 1.2; }
 @media (min-width: 1080px) {
-  .sentence { height: 88px; }
-  .sentence.most { font-size: 22px; line-height: 1.3; }
+  .sentence.most { line-height: 1.2; }
 }
 .who.silent { color: var(--red); }
 .who.late { color: var(--amber); }
@@ -123,7 +122,7 @@ button:active .name { background: var(--ink); color: var(--paper); }
 .share b { font-weight: 400; color: var(--ink); }
 
 .under { display: flex; align-items: center; gap: var(--s4); margin-top: var(--s1); }
-.hint { font-size: var(--body); color: var(--muted); max-width: 33em; }
+.hint { font-size: var(--body); color: var(--muted); max-width: 38em; }
 .skip-time {
   flex: none; min-width: 64px; min-height: 44px; padding: 0 var(--s4); font: 16.5px var(--pix);
   color: var(--ink); background: var(--paper); border: 2px solid var(--ink); cursor: pointer;
@@ -220,6 +219,7 @@ footer { margin-top: var(--s9); padding-block: var(--s5) var(--s7); border-top: 
   .state { font-size: 11px; }
   .share b { display: block; }
 }
+@media (max-width: 335px) { .sentence { height: 144px; } }
 @media (max-width: 700px) { .claims img { height: 560px; object-fit: cover; object-position: top; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
