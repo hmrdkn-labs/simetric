@@ -266,9 +266,3 @@ footer { margin-top: var(--s9); padding-block: var(--s5) var(--s7); border-top: 
 /* The second sentence of the headline stays whole when it fits. */
 h1 span { display: inline-block; }
 
-/* preview only: delete this block and the data-ask attributes once each is approved */
-[data-ask] { outline: 1px dashed var(--muted); outline-offset: 2px; }
-[data-ask]::after { content: " " attr(data-ask); font: 11px var(--pix); color: var(--muted); }
-p[data-ask]::after { display: block; }
-.results > [data-ask]::after { display: block; grid-column: 1 / -1; }
-/* preview only: end */
