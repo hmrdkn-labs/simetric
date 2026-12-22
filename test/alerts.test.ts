@@ -10,7 +10,7 @@ const ADDRESS = "https://receiver.test/private-hook-name";
 const T = Date.parse("2026-12-20T10:00:00Z") / 1000;
 const MIN = 60;
 
-const e = (over: Partial<Env> = {}): Env => ({ ...(env as unknown as Env), ALERT_WEBHOOK_URL: ADDRESS, ...over });
+const e = (over: Partial<Env> = {}): Env => ({ ...(env as unknown as Env), ALERTS: "on", ALERT_WEBHOOK_URL: ADDRESS, ...over });
 /** A look at `ts`, in Unix seconds. */
 const look = (ts: number) => runAlerts(e(), ts * 1000);
 
@@ -226,6 +226,7 @@ describe("the scheduled run", () => {
       await worker.scheduled(at("2026-12-20T10:55:00Z"), e({ ALERT_WEBHOOK_URL: address }));
     }
     expect(await count("hourly")).toBe(0);
+    await worker.scheduled(at("2026-12-20T10:00:00Z"), e({ ALERTS: "" })); // the address is still there
     await worker.scheduled(at("2026-12-20T10:05:00Z"), e({ ALERT_WEBHOOK_URL: undefined }));
     expect(await count("hourly")).toBe(1);
     expect(got).toEqual([]);

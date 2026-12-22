@@ -264,6 +264,8 @@ left open must stay far below that, so:
 - Schedule: one trigger, `*/5 * * * *`. Every run does the look; the run whose
   `scheduledTime` is at minute 5 also does the hourly work. Both run even if one fails, and
   either failure fails the run.
+- `ALERTS`: a variable, `on` when the instance file has `"alerts": true`, else empty: no query,
+  nothing sent, even when an old address is still on the Worker.
 - `ALERT_WEBHOOK_URL`: a Worker secret, declared only when the instance file has
   `"alerts": true`. Unset or empty: no query, nothing sent.
 - The look covers machines with `alert = 1` and `revoked_at IS NULL`. Silent: `now − last.ts`

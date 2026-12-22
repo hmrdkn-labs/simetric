@@ -36,11 +36,12 @@ async function deliver(url: string, body: string): Promise<void> {
 
 /**
  * One look (SPEC 11): tells the webhook which machines went silent or returned, all in one POST,
- * and records that only after a 2xx. Does nothing without an address.
+ * and records that only after a 2xx. Does nothing when alerts are off or
+ * there is no address: a deploy keeps an old secret, so the address alone does not mean on.
  */
 export async function runAlerts(env: Env, nowMs: number): Promise<void> {
   const url = setVar(env.ALERT_WEBHOOK_URL);
-  if (!url) return;
+  if (!setVar(env.ALERTS) || !url) return;
   const now = Math.floor(nowMs / 1000);
   const { results } = await env.DB.prepare(LOOK_SQL).all<Row>();
 

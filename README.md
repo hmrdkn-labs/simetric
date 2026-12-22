@@ -203,8 +203,8 @@ repository root:
    log names the status or the kind of error, never the address.
 
 To stop alerts for one machine, `bin/simetric machine alerts <name> off` (this also forgets an
-open alert, so no return message follows). To stop them altogether, set `"alerts": false`
-**and** delete the secret, because a deploy keeps secrets that are already on the Worker:
+open alert, so no return message follows). To stop them altogether, set `"alerts": false` in
+`simetric.config.json` and deploy. The address stays on the Worker, unused, until you delete it:
 
 ```sh
 node_modules/.bin/cf workers secrets delete ALERT_WEBHOOK_URL --worker simetric
@@ -226,10 +226,11 @@ each machine, every minute          Cloudflare                          you
 └────────────────────────┘          │ D1: samples (one row per   │
                                     │     machine per minute)    │
                                     │    ^                       │ <--- browser
-                                    │ Worker, on a timer:        │      GET /
-                                    │  hourly rows, old minute   │      (Access or
-                                    │  rows, alerts ------------ │ ---> your phone
-                                    │                            │       password)
+                                    │    |                       │      GET /
+                                    │    |                       │      (Access or
+                                    │ Worker, on a timer:        │       password)
+                                    │  hourly rows, old minute   │
+                                    │  rows, alerts              │ ---> your phone
                                     └────────────────────────────┘
 ```
 
@@ -255,7 +256,7 @@ each machine, every minute          Cloudflare                          you
 
 OpenObserve, Grafana and Prometheus each need a process that runs all the time, a port it
 listens on, and a local disk to keep data on. simetric needs none of the three. The Worker
-runs only when a request or the five-minute timer fires, Cloudflare owns the port, and D1 holds
+runs only when a request arrives or the five-minute timer fires, Cloudflare owns the port, and D1 holds
 the data. You do not rent, patch or reboot a server to watch your servers.
 
 The price is that it does less: three numbers per machine, a fixed page, and one

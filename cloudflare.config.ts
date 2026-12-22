@@ -47,6 +47,8 @@ export default defineConfig(({ mode }) => {
       ACCESS_AUD: bindings.text(my.accessAud ?? ""),
       // Without Access, the page's password. Its value is never in a file in git (see the README).
       ...(access ? {} : { VIEW_PASSWORD: bindings.secret() }),
+      // The switch: the secret stays on the Worker after "alerts" goes back to false.
+      ALERTS: bindings.text(my.alerts ? "on" : ""),
       // Declared only when asked for: a deploy requires every declared secret.
       ...(my.alerts ? { ALERT_WEBHOOK_URL: bindings.secret() } : {}),
     },

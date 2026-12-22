@@ -249,8 +249,8 @@ laptop, never alerts.
   left off fails when it matters. `machine list` shows the setting. Turning it off also forgets an open
   alert, so no return message follows. A revoked machine and one that never sent a sample never alert.
 - **The address** is a Worker secret, `ALERT_WEBHOOK_URL`, because anyone who knows it can read or send.
-  `"alerts": true` in `simetric.config.json` declares it. Without it nothing is sent and nothing else
-  changes. The message is plain text in a POST, which is what ntfy takes. Discord and Slack want JSON
+  `"alerts": true` in `simetric.config.json` declares it and is the
+  switch: with `false`, or without the address, nothing is sent and nothing else changes. The message is plain text in a POST, which is what ntfy takes. Discord and Slack want JSON
   and are not supported yet.
 - **A failed delivery is tried again** at the next look. The alert is recorded only after the address
   answers 2xx. The address never appears in a log.
