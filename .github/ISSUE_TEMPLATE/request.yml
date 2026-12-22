@@ -1,0 +1,20 @@
+name: Request
+description: Something you need that simetric does not do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        simetric stays small: three numbers per machine and a fixed page. Read [what it does not try to be](https://github.com/hmrdkn-labs/simetric#why-a-worker-with-d1-and-not-openobserve-grafana-or-prometheus) first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what stops you today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How simetric could help, if you have one.

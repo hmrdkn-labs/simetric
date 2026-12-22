@@ -270,7 +270,8 @@ commands.
   `~/.config/simetric/`; add `--purge` to remove that too. Also revoke the machine so its token
   stops working.
 - **Update the Worker:** `git pull`, `bun install`, `bin/simetric migrate`, then
-  `node_modules/.bin/cf deploy`.
+  `node_modules/.bin/cf deploy`. What changed is in [CHANGELOG.md](CHANGELOG.md); a copy of
+  1.0.0 needs [these steps](CHANGELOG.md#updating-from-100) once.
 - **Change the retention:** set `"retentionDays"` in `simetric.config.json` and deploy.
   Lowering it deletes older minute rows at the next hourly run. Raising it only stops
   deleting; rows already deleted do not come back.
@@ -315,6 +316,8 @@ One run takes at most about 20 seconds. The sender uses `curl`, or `wget` when t
 - Do not commit `simetric.config.json`, `.secrets`, `.dev.vars` or a token file. They are
   git-ignored, and `./check secrets` looks for them and for database ids and Access values in
   `cloudflare.config.ts`.
+
+To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## Development
 
