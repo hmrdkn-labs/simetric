@@ -85,7 +85,7 @@ h1 { font-size: 46px; max-width: 26ch; }
 @media (hover: hover) and (pointer: fine) { .button:hover { text-decoration: underline; } }
 
 /* the signature */
-.signature { margin-top: var(--s5); }
+.signature { margin-top: var(--s2); }
 /* room for the long sentence, so nothing below it moves */
 .sentence { font: 44px/1.25 var(--pix); height: 120px; align-content: center; text-wrap: balance; font-variant-numeric: tabular-nums; }
 .sentence.many { font-size: 33px; line-height: 1.2; }
@@ -214,7 +214,7 @@ footer { margin-top: var(--s9); padding-block: var(--s5) var(--s7); border-top: 
   .lede { margin-top: var(--s2); font-size: 16px; }
   .actions { margin-top: var(--s3); gap: var(--s3); }
   .button { padding: 0 var(--s4); }
-  .signature { margin-top: var(--s1); }
+  .signature { margin-top: var(--s3); }
   .sentence { font-size: 33px; line-height: 1.1; height: 110px; }
   /* one font dot less between letters keeps two and three silent machines to three lines */
   .sentence.many { font-size: 22px; line-height: 1.3; letter-spacing: -2px; }
