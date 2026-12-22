@@ -40,6 +40,8 @@ export default defineConfig(({ mode }) => {
     domains: my.domain ? [my.domain] : [],
     // Every 5 minutes: the alert look; at minute 5 of the hour also the hourly work (src/index.ts).
     triggers: [triggers.scheduled({ schedule: "*/5 * * * *" })],
+    // Keeps what the Worker says when something fails, such as an alert not delivered. Not requests.
+    observability: { enabled: true, logs: { enabled: true, invocationLogs: false } },
     env: {
       DB: bindings.d1(databaseId ? { name, id: databaseId } : { name }),
       RETENTION_DAYS: bindings.text(String(my.retentionDays ?? 90)),
