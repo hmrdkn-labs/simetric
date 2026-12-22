@@ -40,10 +40,10 @@ h1 a { display: inline-flex; align-items: center; min-height: 44px; min-width: 4
 .who-bad.silent { color: var(--red); }
 .who-bad.late { color: var(--amber); }
 #sentence.stale { font-size: 22px; line-height: 28px; }
-#sentence .note { font: 14px/20px system-ui, -apple-system, "Segoe UI", sans-serif; font-weight: 600; margin-bottom: 4px; }
+#sentence .note { font: 14px/20px system-ui, -apple-system, "Segoe UI", sans-serif; font-weight: 600; color: var(--ink); margin: 0 0 4px; }
 
 /* state: a shape and a word; only late and silent have colour */
-.state { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; font-size: 14px; }
+.state { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; font-size: 16px; }
 .state > span { overflow: hidden; text-overflow: ellipsis; }
 .dot { width: 10px; height: 10px; flex: none; background: var(--ink); }
 .state.late { color: var(--amber); font-weight: 600; }
@@ -79,7 +79,8 @@ a.row:active { background: var(--wash); }
 .crit .plate { border-color: var(--red); background: var(--red); color: var(--paper); }
 /* last known values of a machine that is no longer heard */
 .row.silent .m:not(.warn, .crit), .row.revoked .m { color: var(--muted); }
-.row.revoked .plate { border-color: var(--line); background: none; color: var(--muted); }
+.row.revoked .plate { color: var(--muted); }
+.loading a.row .strip, .loading .panel .bar, .loading .charts { opacity: .35; }
 .row > .strip { grid-area: strip; position: relative; align-self: stretch; min-width: 0; }
 .spark { position: absolute; left: 0; top: 8px; width: 100%; height: calc(100% - 16px); overflow: visible; }
 .spark path { stroke: none; fill: var(--ink); }
@@ -126,6 +127,7 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
 .bar:not(.rail) .seg { flex: 1 1 0; min-width: 0; }
 .bar:not(.rail) .seg.full, .legend .seg.full { height: 100%; background: var(--ink); }
 .bar:not(.rail) .seg.part, .legend .seg.part { height: 100%; background: conic-gradient(var(--ink) 25%, #0000 0 50%, var(--ink) 0 75%, #0000 0) 0 0 / 4px 4px; }
+.bar:not(.rail) .seg.minor, .legend .seg.minor { height: 100%; background: linear-gradient(var(--ink), var(--ink)) bottom / 100% 70% no-repeat, conic-gradient(var(--ink) 25%, #0000 0) 0 0 / 4px 4px; }
 .bar:not(.rail) .seg.none, .legend .seg.none { height: 100%; background: var(--red); }
 .bar:not(.rail) .seg.null, .legend .seg.null { height: 100%; box-shadow: inset 0 0 0 1px var(--line); }
 .bar .seg.on { outline: 3px solid var(--accent); outline-offset: 1px; position: relative; z-index: 1; }
@@ -140,7 +142,11 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
 .rt { font-weight: 600; }
 .rv { display: flex; flex-direction: column; min-width: 0; }
 .rv .k, .rv .mm { font-size: 13px; color: var(--muted); }
-.rv b { font-size: 22px; line-height: 28px; }
+.rv b { font-size: 22px; line-height: 26px; }
+.rv .plate { align-self: flex-start; margin-left: -6px; }
+.lv { font-style: normal; font-weight: 600; }
+.rv.warn .lv { color: var(--amber); }
+.rv.crit .lv { color: var(--red); }
 .charts { outline-offset: 4px; }
 .chart svg { display: block; max-width: 100%; touch-action: pan-y; margin-top: 4px; }
 .chart svg text { fill: var(--muted); font-size: 13px; font-family: inherit; }
@@ -159,7 +165,7 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
 }
 @media (max-width: 1039px) {
   .wide { display: none; }
-  .row { grid-template-columns: 180px repeat(3, 76px) minmax(0, 1fr); grid-template-areas: "who cpu mem disk strip" "state cpu mem disk strip";
+  .row { grid-template-columns: 224px repeat(3, 76px) minmax(0, 1fr); grid-template-areas: "who cpu mem disk strip" "state cpu mem disk strip";
     grid-template-rows: 28px 20px; align-content: center; }
   .row > .strip { height: 64px; }
   .row.head { grid-template-rows: auto; align-content: end; }
@@ -179,22 +185,22 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
   .row { grid-template-columns: minmax(0, 1fr) repeat(3, 62px); grid-template-areas: "who cpu mem disk" "state state state state" "strip strip strip strip";
     grid-template-rows: 26px 20px 40px; column-gap: 4px; height: 92px; }
   .who { font-size: 16.5px; line-height: 24px; }
-  .state { font-size: 13px; gap: 6px; }
+  .state { gap: 6px; }
   .plate { padding: 0 2px; }
   .m b { font-size: 16.5px; }
   .row > .strip { height: 40px; align-self: stretch; }
   .spark { top: 2px; height: calc(100% - 8px); }
   .rail { bottom: 0; }
-  .row.head { grid-template-areas: "who cpu mem disk" "strip strip strip strip"; grid-template-rows: 20px 20px; height: 48px; padding-bottom: 4px; }
-  .row.head .cap { display: none; }
+  .row.head { grid-template-areas: "who cpu mem disk" "strip strip strip strip"; grid-template-rows: 20px 38px; height: 66px; padding-bottom: 4px; }
   .row.head .m { padding-right: 4px; }
   .mh h2 { font-size: 22px; line-height: 28px; }
   .readout { grid-template-columns: repeat(3, minmax(0, 1fr)); min-height: 92px; }
   .rt { grid-column: 1 / -1; }
   .rv .mm { min-height: 18px; }
+  .rv .plate { margin-left: -4px; }
   .bar:not(.rail) { gap: 1px; }
 }
 @media (max-width: 359px) {
   .row { grid-template-columns: minmax(0, 1fr) repeat(3, 56px); }
-  .ranges button { font-size: 13px; }
+  .ranges button { font-size: 13px; flex: 1 1 auto; white-space: nowrap; }
 }

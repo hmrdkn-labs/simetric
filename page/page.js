@@ -16,20 +16,27 @@
   var data = null;        // last good full answer, its machines' state kept current by state-only answers
   var drawnNow = 0;       // `now` of the answer the charts were drawn from
   var fullAt = 0;         // Date.now() when the last full answer arrived
+  var okAt = 0;           // Date.now() when any answer last arrived
+  var STALE_AFTER = 150000; // ms; a state answer is due every 60 s
+  var back = null;        // { name, y }: the row opened from the overview and where it was scrolled to
+  var returning = null;   // `back`, to apply at the next overview render
   var stateReq = 0;
   var failure = null;     // message of the last failed fetch
   var reqId = 0;
   var cursor = null;      // shared cursor of the machine view, a time in seconds
   var cursorApi = null;   // set by the machine view
   var width = 0;
-  // Row order of the overview. Kept across refreshes so nothing moves while it is read;
-  // dropped on navigation and when the tab is hidden.
+  // Row order of the overview. Kept across refreshes and visits to a machine so nothing moves
+  // while it is read; dropped on a range change there and when the tab is hidden.
   var order = null;
 
   var main = document.getElementById("main");
   var sentenceEl = document.getElementById("sentence");
   var footEl = document.getElementById("foot");
   var tipEl = document.getElementById("tip");
+  // what the arrow keys read, for a screen reader; pointer moves are not announced
+  var liveEl = el("div", { "class": "sr", "aria-live": "polite" });
+  document.body.appendChild(liveEl);
 
   // ---------- small helpers ----------
   function el(tag, attrs, text) {
@@ -67,6 +74,10 @@
   function pct(v) { return (v < 10 ? v.toFixed(1) : String(Math.round(v))) + "%"; }
   function pct1(v) { return v.toFixed(1) + "%"; }
   function stepWord(s) { return s >= 3600 ? s / 3600 + (s === 3600 ? " hour" : " hours") : s / 60 + " min"; }
+  // Fresh data may say "now"; anything older says when it is from.
+  function stale() { return !!data && (failure != null || Date.now() - okAt > STALE_AFTER); }
+  function since(t) { return when(t, Date.now() / 1000); }
+  function rangeName(r) { return RANGES.filter(function (x) { return x[0] === r; })[0][1]; }
   function zoneName() {
     var tz = "";
     try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { /* none */ }
@@ -125,9 +136,11 @@
     var revoked = ms.filter(function (m) { return m.state === "revoked"; }).length;
     var live = ms.filter(function (m) { return m.state !== "revoked"; });
     var bad = live.filter(function (m) { return m.state !== "reporting"; });
-    var tail = revoked ? " (" + revoked + " revoked)" : "";
-    if (!live.length) return { level: "warn", parts: ["No active machines" + tail] };
-    if (!bad.length) return { level: "ok", parts: [(live.length === 1 ? "The 1 machine is reporting" : "All " + live.length + " machines reporting") + tail] };
+    var note = revoked ? " (" + revoked + " revoked)" : "";
+    if (!live.length) return { level: "warn", parts: ["No active machines" + note] };
+    if (!bad.length) return { level: "ok", parts: [(live.length === 1 ? "The 1 machine is reporting" : "All " + live.length + " machines reporting") + note] };
+    // beside a list of machines that are not reporting, a revoked one is not one of them
+    var tail = revoked ? " (" + revoked + (revoked === 1 ? " other is" : " others are") + " revoked)" : "";
     var level = bad.some(function (m) { return m.state === "silent"; }) ? "bad" : "warn";
     // the sentence has a fixed room, so that a refresh cannot push the rows down
     var narrow = window.innerWidth < 700;
@@ -136,10 +149,14 @@
       var m = bad[0];
       return { level: level, parts: [name(m), (m.last ? " has not reported for " + dur(d.now - m.last.ts) : " has no sample yet") + tail] };
     }
+    // at 320 there is no line for it; its row says it
+    if (window.innerWidth < 360) tail = "";
     var parts = [bad.length + " machines are not reporting: "];
     var used = parts[0].length, i = 0, max = narrow ? 72 : 88;
-    // a list that may be cut short names the silent ones first
-    bad.sort(function (a, b) { return (b.state === "silent") - (a.state === "silent"); });
+    // a list that may be cut short names the silent ones first, the most recent silence before older ones
+    bad.sort(function (a, b) {
+      return (b.state === "silent") - (a.state === "silent") || (b.last ? b.last.ts : 0) - (a.last ? a.last.ts : 0);
+    });
     for (; i < bad.length; i++) {
       var n = name(bad[i]);
       var rest = bad[i].last ? " for " + dur(d.now - bad[i].last.ts) : " (no sample yet)";
@@ -163,8 +180,10 @@
       var base = sentence(data);
       level = base.level;
       parts = base.parts;
-      if (failure) {
-        note = "Could not refresh (" + failure + "). Showing the last data, from " + hm(new Date(data.now * 1000)) + ".";
+      if (stale()) {
+        var other = data.range !== range;
+        note = (failure ? "Could not " + (other ? "load " + rangeName(range) : "refresh") + " (" + failure + "). " : "") +
+          "Showing " + (other ? SPANS[data.range] + ", " : "") + "data from " + since(data.now) + ", " + dur((Date.now() - okAt) / 1000) + " old.";
         level += " stale";
       }
     }
@@ -243,6 +262,22 @@
   }
   function hideTip() { tipEl.hidden = true; }
 
+  // ---------- gaps ----------
+  // Seconds segment `i` counts: cut to the range and to the machine's first sample.
+  function segLen(m, d, i) {
+    var a = d.from + i * d.seg;
+    return Math.max(0, Math.min(a + d.seg, d.to) - Math.max(a, m.first || a));
+  }
+  // Marked when over 1 minute in 10 is missing, or 15 minutes (the limit for silent) could be.
+  // The share has three decimals, hence the half step.
+  function isGap(s, len) { return s !== null && s < 1 && (s < 0.9 || (1 - s + 0.0005) * len >= 900); }
+  // what the checker means at this range; null where a segment is one minute
+  function gapWords(d) {
+    if (d.seg <= 60) return null;
+    if (d.seg / 10 < 900) return "more than " + dur(d.seg / 10) + " in " + dur(d.seg) + " missing";
+    return "15 min or more missing in " + (d.seg === 86400 ? "a day" : dur(d.seg));
+  }
+
   // ---------- reporting bar ----------
   function segText(m, d, i) {
     var s = m.segments[i];
@@ -258,11 +293,11 @@
     else what = "partly reported: " + +(s * 100).toFixed(1) + "%";
     return span + ": " + what;
   }
-  function segClass(s) { return s === null ? "null" : s >= 1 ? "full" : s <= 0 ? "none" : "part"; }
+  function segClass(s, len) { return s === null ? "null" : s >= 1 ? "full" : s <= 0 ? "none" : isGap(s, len) ? "part" : "minor"; }
   function repBar(m, d) {
     var bar = el("div", { "class": "bar" });
     m.segments.forEach(function (s, i) {
-      var e = el("span", { "class": "seg " + segClass(s) });
+      var e = el("span", { "class": "seg " + segClass(s, segLen(m, d, i)) });
       e.setAttribute("data-i", i);
       bar.appendChild(e);
     });
@@ -297,6 +332,7 @@
       else if (k === "End") go(segs.length - 1);
       else return;
       ev.preventDefault();
+      if (active >= 0) liveEl.textContent = segText(m, d, active);
     });
     bar.addEventListener("focus", function () { if (active < 0) go(segs.length - 1); });
     bar.addEventListener("blur", function () {
@@ -317,9 +353,9 @@
   // ---------- overview: one line per machine, one time axis ----------
   function level(v) { return v >= 90 ? "crit" : v >= 80 ? "warn" : ""; }
   function values(l) { return [l.cpu_pct, 100 * l.mem_used / l.mem_total, 100 * l.disk_used / l.disk_total]; }
-  function tickMarks(d) {
+  function tickMarks(d, max) {
     var span = Math.max(1, d.to - d.from);
-    return ticks(d.from, d.to, 5).map(function (t) { return [t, (t - d.from) / span]; });
+    return ticks(d.from, d.to, max).map(function (t) { return [t, (t - d.from) / span]; });
   }
   // CPU over the range in steps, drawn as three layers: up to the highest value (sparse dots),
   // up to the average (dense dots) and the average itself (a line). Steps with no sample are not drawn.
@@ -334,18 +370,32 @@
       c.sum += p[1]; c.n++;
       c.hi = Math.max(c.hi, d.averaged ? p[5] : p[1]);
     }
-    var hi = "", area = "", edge = "", w = 1000 / n;
-    var Y = function (v) { return f(100 - clampPct(v)); };
+    // cells as [x0, x1, cell], cut where a segment reported nothing: a cell may be wider than the gap
+    var w = 1000 / n, holes = [], pieces = [];
+    m.segments.forEach(function (s, k) {
+      if (s !== null && s <= 0) holes.push([k * d.seg / span * 1000, Math.min((k + 1) * d.seg / span, 1) * 1000]);
+    });
     for (i = 0; i < n; i++) {
       if (!cells[i]) continue;
-      var h = "", a = "", start = f(i * w);
-      for (; i < n && cells[i]; i++) {
-        c = cells[i];
-        var x = f((i + 1) * w);
-        h += (h ? "V" : "L" + start + " ") + Y(c.hi) + "H" + x;
-        a += (a ? "V" : "L" + start + " ") + Y(c.sum / c.n) + "H" + x;
-      }
-      var end = f(i * w);
+      var x0 = i * w, x1 = (i + 1) * w;
+      holes.forEach(function (g) {
+        if (g[1] <= x0 || g[0] >= x1) return;
+        if (g[0] > x0) pieces.push([x0, g[0], cells[i]]);
+        x0 = g[1];
+      });
+      if (x1 - x0 > 0.01) pieces.push([x0, x1, cells[i]]);
+    }
+    var hi = "", area = "", edge = "";
+    var Y = function (v) { return f(100 - clampPct(v)); };
+    for (i = 0; i < pieces.length;) {
+      var h = "", a = "", start = f(pieces[i][0]), end;
+      do {
+        c = pieces[i][2];
+        end = pieces[i][1];
+        h += (h ? "V" : "L" + start + " ") + Y(c.hi) + "H" + f(end);
+        a += (a ? "V" : "L" + start + " ") + Y(c.sum / c.n) + "H" + f(end);
+        i++;
+      } while (i < pieces.length && pieces[i][0] - end < 0.01);
       hi += "M" + start + " 100" + h + "V100Z";
       area += "M" + start + " 100" + a + "V100Z";
       edge += "M" + a.slice(1);
@@ -361,11 +411,11 @@
       s.appendChild(svg("path", { d: paths[layer] }));
       box.appendChild(s);
     });
-    // Reported time is where the CPU is drawn; the marks under it are only for what is missing
-    // (nothing at all, or more than one minute in ten). Equal neighbours are one mark.
+    // The marks under the CPU are only for what is missing: nothing at all, or a gap (isGap).
+    // Equal neighbours are one mark.
     var rail = el("span", { "class": "bar rail" });
     var span = Math.max(1, d.to - d.from);
-    var kinds = m.segments.map(function (s) { return s === null || s >= 0.9 ? "" : s <= 0 ? "none" : "part"; });
+    var kinds = m.segments.map(function (s, k) { return !isGap(s, segLen(m, d, k)) ? "" : s <= 0 ? "none" : "part"; });
     for (var i = 0, j; i < kinds.length; i = j) {
       for (j = i + 1; j < kinds.length && kinds[j] === kinds[i]; j++);
       if (!kinds[i]) continue;
@@ -377,8 +427,8 @@
     box.appendChild(rail);
     return box;
   }
-  function cell(cls, label, v) {
-    var lvl = v == null ? "" : level(v);
+  function cell(cls, label, v, revoked) {
+    var lvl = v == null || revoked ? "" : level(v);
     var c = el("span", { "class": "m " + cls + (lvl ? " " + lvl : "") });
     c.appendChild(el("span", { "class": "sr" }, ", " + label + " "));
     if (v == null) { c.appendChild(el("b", {}, "—")); return c; }
@@ -410,31 +460,42 @@
     a.appendChild(who);
     a.appendChild(stateEl(m, d));
     var vals = m.last ? values(m.last) : [null, null, null];
-    METRICS.forEach(function (mt, i) { a.appendChild(cell(mt.key, mt.label, vals[i])); });
+    METRICS.forEach(function (mt, i) { a.appendChild(cell(mt.key, mt.label, vals[i], m.state === "revoked")); });
     a.appendChild(strip(m, d, marks));
     a.appendChild(el("span", { "class": "sr" }, facts(m, d)));
     var li = el("li");
     li.appendChild(a);
     return li;
   }
-  function headRow(d, marks) {
+  function headRow(d, loading) {
     var a = el("div", { "class": "row head", "aria-hidden": "true" });
     a.appendChild(el("span", { "class": "who" }, "Machine"));
     a.appendChild(el("span", { "class": "state" }, "State"));
     METRICS.forEach(function (mt) { a.appendChild(el("span", { "class": "m " + mt.key }, mt.label)); });
     var t = el("span", { "class": "strip" });
-    t.appendChild(el("span", { "class": "cap" }, "CPU, " + SPANS[d.range]));
-    var ax = el("span", { "class": "axis" });
-    marks.forEach(function (mk) {
-      if (mk[1] > 0.8) return;
-      var s = el("span", { "class": "at" }, tickLabel(mk[0], d.to - d.from));
-      s.style.left = (mk[1] * 100) + "%";
-      ax.appendChild(s);
-    });
-    ax.appendChild(el("span", { "class": "now" }, "now"));
-    t.appendChild(ax);
+    t.appendChild(el("span", { "class": "cap" }, loading ? "Loading " + rangeName(range) + "…" : "CPU, " + SPANS[d.range]));
+    t.appendChild(el("span", { "class": "axis" }));
     a.appendChild(t);
     return a;
+  }
+  // as many labels as the strip has room for; none touches its neighbour, the end or the edge
+  function fillAxis(ax, d, marks) {
+    var span = d.to - d.from;
+    var end = el("span", { "class": "now" }, stale() ? since(d.now) : "now");
+    ax.appendChild(end);
+    var labels = marks.map(function (mk) {
+      var s = el("span", { "class": "at" }, tickLabel(mk[0], span));
+      s.style.left = (mk[1] * 100) + "%";
+      ax.appendChild(s);
+      return s;
+    });
+    if (!ax.clientWidth) return;
+    var limit = end.getBoundingClientRect().left - 8, taken = -Infinity;
+    labels.forEach(function (s) {
+      var r = s.getBoundingClientRect();
+      if (r.right > limit || r.left < taken) ax.removeChild(s);
+      else taken = r.right + 8;
+    });
   }
   // not reporting first, revoked last, then by name
   function rank(m) { return m.state === "silent" ? 0 : m.state === "reporting" ? 2 : m.state === "revoked" ? 3 : 1; }
@@ -446,32 +507,41 @@
     }
     return ms.slice().sort(function (a, b) { return order.get(a.name) - order.get(b.name); });
   }
-  function overview(d) {
+  // Appends to `into` itself: the ticks depend on the width the strip gets there.
+  function overview(d, into, loading) {
     var wrap = el("div", { "class": "overview" });
+    into.appendChild(wrap);
     if (!d.machines.length) {
       var e = el("div", { "class": "empty" });
-      e.appendChild(el("p", {}, "No machines yet. Add one with"));
+      e.appendChild(el("p", {}, "Add one with"));
       e.appendChild(el("code", {}, "bin/simetric machine add <name>"));
       e.appendChild(el("p", {}, "then run the sender on it. Its line appears here after the first sample."));
       wrap.appendChild(e);
-      return wrap;
+      return;
     }
-    var marks = tickMarks(d);
-    wrap.appendChild(headRow(d, marks));
+    var head = headRow(d, loading);
+    wrap.appendChild(head);
+    var ax = head.querySelector(".axis");
+    var marks = tickMarks(d, ax.clientWidth ? Math.max(1, Math.min(5, Math.floor(ax.clientWidth / 72))) : 5);
     var list = el("ul", { "class": "rows" });
     inOrder(d.machines).forEach(function (m) { list.appendChild(row(m, d, marks)); });
     wrap.appendChild(list);
+    fillAxis(ax, d, marks);
     var key = el("p", { "class": "key" });
-    key.appendChild(el("span", {}, "Dots are CPU, drawn only where the machine reported."));
-    [["part", "more than 1 minute in 10 missing"], ["none", "nothing reported"]].forEach(function (x) {
+    var oneSample = (d.to - d.from) / BUCKETS <= d.step;
+    key.appendChild(el("span", {}, "Dots are CPU" + (oneSample ? ", drawn only where the machine reported." : ".")));
+    key.appendChild(el("span", {}, "Sparse dots above the line are the highest value."));
+    [["part", gapWords(d)], ["none", "nothing reported"]].forEach(function (x) {
+      if (!x[1]) return;
       var s = el("span", { "class": "k" });
       s.appendChild(el("i", { "class": "seg " + x[0], "aria-hidden": "true" }));
       s.appendChild(document.createTextNode(x[1]));
       key.appendChild(s);
     });
+    key.appendChild(el("span", {}, "Blank: before the first sample."));
+    key.appendChild(el("span", {}, "Grey numbers are the last ones received."));
     key.appendChild(el("span", {}, "A framed number is 80% or more, a filled one 90% or more."));
     wrap.appendChild(key);
-    return wrap;
   }
 
   // ---------- machine view ----------
@@ -506,12 +576,17 @@
       tx.textContent = v;
       s.appendChild(tx);
     });
+    var taken = -Infinity;
     ticks(d.from, d.to, Math.max(2, Math.floor((w - L - R) / 64))).forEach(function (t) {
       var x = X(t);
       s.appendChild(svg("line", { "class": "g", x1: x, x2: x, y1: Y(100), y2: Y(0) }));
       if (bottom) {
-        var tx = svg("text", { x: x, y: H - 5, "text-anchor": "middle" });
-        tx.textContent = tickLabel(t, span);
+        // about 8px a character at 13px: a label that would be cut at the right edge ends there instead
+        var label = tickLabel(t, span), half = label.length * 4, cut = x + half > w;
+        if ((cut ? x - 2 * half : x - half) < taken) return;
+        taken = (cut ? x : x + half) + 6;
+        var tx = svg("text", { x: x, y: H - 5, "text-anchor": cut ? "end" : "middle" });
+        tx.textContent = label;
         s.appendChild(tx);
       }
     });
@@ -555,7 +630,7 @@
     box.appendChild(s);
     return box;
   }
-  function machineView(m, d) {
+  function machineView(m, d, loading) {
     var wrap = el("div", { "class": "machine" });
     var h = el("div", { "class": "mh" });
     h.appendChild(el("a", { "class": "back", href: href(null), "data-fk": "back" }, "← All machines"));
@@ -566,12 +641,13 @@
     var rp = el("div", { "class": "panel" });
     var rh = el("div", { "class": "t" });
     rh.appendChild(el("h3", {}, "Reporting"));
-    rh.appendChild(el("span", {}, m.first ? "first sample " + stamp(m.first) : "no sample yet"));
+    rh.appendChild(el("span", {}, loading ? "Loading " + rangeName(range) + "…" : m.first ? "first sample " + stamp(m.first) : "no sample yet"));
     rp.appendChild(rh);
     rp.appendChild(repBar(m, d));
     rp.appendChild(shareEl(m));
     var lg = el("div", { "class": "legend" });
-    [["full", "every minute reported"], ["part", "some minutes missing"], ["none", "nothing reported"], ["null", "before the first sample"]].forEach(function (x) {
+    [["full", "every minute reported"], ["minor", gapWords(d) && "fewer missing"], ["part", gapWords(d)], ["none", "nothing reported"], ["null", "before the first sample"]].forEach(function (x) {
+      if (!x[1]) return;
       var sp = el("span");
       var i = el("i", { "class": "seg " + x[0] });
       sp.appendChild(i);
@@ -615,13 +691,23 @@
       else if (gapHit) label = stamp(cursor) + ": no sample";
       else label = (cursor == null ? "Latest: " : "") + stamp(p[0]) + (d.averaged ? " to " + hm(new Date(Math.min(p[0] + d.step, d.to) * 1000)) : "");
       readout.appendChild(el("span", { "class": "rt" }, label));
+      var said = [label];
       METRICS.forEach(function (mt) {
-        var v = el("span", { "class": "rv" });
-        v.appendChild(el("span", { "class": "k" }, mt.label + " "));
-        v.appendChild(el("b", {}, p && !gapHit ? pct(p[mt.col]) : "—"));
+        var shown = p && !gapHit;
+        var lvl = shown && m.state !== "revoked" ? level(p[mt.col]) : "";
+        var word = lvl === "crit" ? "critical" : lvl === "warn" ? "high" : "";
+        var v = el("span", { "class": "rv" + (lvl ? " " + lvl : "") });
+        var k = el("span", { "class": "k" }, mt.label + " ");
+        if (word) k.appendChild(el("em", { "class": "lv" }, word));
+        v.appendChild(k);
+        var plate = el("span", { "class": "plate" });
+        plate.appendChild(el("b", {}, shown ? pct(p[mt.col]) : "—"));
+        v.appendChild(plate);
+        said.push(mt.label + " " + (shown ? pct(p[mt.col]) : "no sample") + (word ? " " + word : ""));
         if (d.averaged) v.appendChild(el("span", { "class": "mm" }, p && !gapHit ? " " + pct(p[4 + 2 * (mt.col - 1)]) + " to " + pct(p[5 + 2 * (mt.col - 1)]) : " —"));
         readout.appendChild(v);
       });
+      return said.join(", ");
     }
     cursorApi = {
       set: function (t) { cursor = t; paint(); }
@@ -629,7 +715,7 @@
     charts.addEventListener("keydown", function (ev) {
       if (!pts.length) return;
       var k = ev.key;
-      if (k === "Escape") { cursor = null; paint(); return; }
+      if (k === "Escape") { cursor = null; liveEl.textContent = paint(); return; }
       var i = cursor == null ? pts.length - 1 : nearest(pts, cursor);
       if (k === "ArrowLeft") i = cursor == null ? i : i - 1;
       else if (k === "ArrowRight") i = cursor == null ? i : i + 1;
@@ -638,7 +724,7 @@
       else return;
       ev.preventDefault();
       cursor = pts[Math.min(pts.length - 1, Math.max(0, i))][0];
-      paint();
+      liveEl.textContent = paint();
     });
     paint();
     return wrap;
@@ -663,22 +749,23 @@
     renderRanges();
     renderSentence();
     main.textContent = "";
+    // on a range change the old picture stays, dimmed, until the new one is here
+    var loading = !!data && data.range !== range && failure == null;
+    main.className = (route.name != null ? "one" : "all") + (loading ? " loading" : "");
+    main.setAttribute("aria-busy", String(loading));
     if (!data) {
       main.appendChild(el("div", { "class": "empty" }, failure ? "Nothing to show yet." : "Loading…"));
-    } else if (data.range !== range) {
-      main.appendChild(el("div", { "class": "empty" }, failure ? "Nothing to show for this range." : "Loading…"));
     } else if (route.name != null) {
       var m = data.machines.filter(function (x) { return x.name === route.name; })[0];
       if (!m) {
         var nf = el("div", { "class": "empty" }, "No machine called " + route.name + ". ");
         nf.appendChild(el("a", { href: href(null) }, "Back to all machines"));
         main.appendChild(nf);
-      } else main.appendChild(machineView(m, data));
-    } else main.appendChild(overview(data));
-    main.className = route.name != null ? "one" : "all";
+      } else main.appendChild(machineView(m, data, loading));
+    } else overview(data, main, loading);
     footEl.textContent = "Times are in " + zoneName() + ". " +
-      (data ? "Updated " + hm(new Date(data.now * 1000)) +
-        (hm(new Date(drawnNow * 1000)) !== hm(new Date(data.now * 1000)) ? " (charts drawn " + hm(new Date(drawnNow * 1000)) + ")" : "") +
+      (data ? "Updated " + since(data.now) +
+        (since(drawnNow) !== since(data.now) ? " (charts drawn " + since(drawnNow) + ")" : "") +
         ", refreshes every minute while this tab is open. " : "") +
       "Reporting means a sample arrived; simetric cannot tell off from asleep.";
     document.title = (route.name != null ? route.name + " · " : "") + "simetric";
@@ -687,6 +774,15 @@
       if (again) again.focus({ preventScroll: true });
     }
     document.documentElement.scrollTop = scroll;
+    if (returning && route.name == null && data) {
+      document.documentElement.scrollTop = returning.y;
+      var opened = document.querySelector('[data-fk="row:' + returning.name.replace(/"/g, '\\"') + '"]');
+      if (opened) {
+        opened.focus({ preventScroll: true });
+        if (opened.scrollIntoView) opened.scrollIntoView({ block: "nearest" });
+      }
+      returning = null;
+    }
   }
 
   function fail(e) {
@@ -707,7 +803,7 @@
     var id = ++reqId, asked = range;
     ask(asked).then(function (j) {
       if (id !== reqId) return;
-      data = j; drawnNow = j.now; fullAt = Date.now(); failure = null;
+      data = j; drawnNow = j.now; fullAt = okAt = Date.now(); failure = null;
     }, function (e) {
       if (id !== reqId) return;
       failure = fail(e);
@@ -728,7 +824,7 @@
         var s = byName[m.name];
         m.state = s.state; m.first = s.first; m.last = s.last;
       });
-      data.now = j.now; failure = null;
+      data.now = j.now; okAt = Date.now(); failure = null;
       render();
     }, function (e) {
       if (id !== reqId || sid !== stateReq) return;
@@ -743,17 +839,25 @@
   }
 
   function onHash() {
-    var prevRange = range, prevName = route.name;
+    var prevRange = range, prevName = route.name, y = document.documentElement.scrollTop;
     parseHash();
-    order = null;
-    if (prevName !== route.name) { cursor = null; document.documentElement.scrollTop = 0; }
+    if (prevName === null && route.name === null && prevRange !== range) order = null;
+    if (prevName !== route.name) {
+      cursor = null;
+      liveEl.textContent = "";
+      if (route.name == null) returning = back && back.name === prevName ? back : null;
+      else {
+        if (prevName == null) back = { name: route.name, y: y };
+        document.documentElement.scrollTop = 0;
+      }
+    }
     if (prevRange !== range) { failure = null; load(); }
     render();
   }
 
   var rt = 0;
   window.addEventListener("resize", function () {
-    if (route.name == null || window.innerWidth === width) return;
+    if (window.innerWidth === width) return;
     width = window.innerWidth;
     clearTimeout(rt);
     rt = setTimeout(render, 120);
@@ -761,10 +865,17 @@
   window.addEventListener("hashchange", onHash);
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) order = null;
-    else refresh();
+    else wake();
   });
-  setInterval(function () { if (!document.hidden) refresh(); }, 60000);
+  setInterval(function () { if (!document.hidden) wake(); }, 60000);
+  // old data says so before the answer arrives, or if none does
+  function wake() {
+    if (stale()) render();
+    refresh();
+  }
 
+  // the page restores its own place: the content is not there when the browser would
+  if (window.history) history.scrollRestoration = "manual";
   width = window.innerWidth;
   parseHash();
   render();

@@ -105,11 +105,11 @@ test("every range draws in both views", async () => {
     for (const r of RANGES) {
       p.w.location.hash = `#/?r=${r}`;
       await until(() => p.doc.querySelector("#ranges [aria-pressed=true]")?.getAttribute("data-fk") === "range:" + r && p.doc.querySelectorAll("#main a.row .spark path").length >= 15 &&
-        p.doc.querySelector("#sentence .txt").textContent !== "Loading…", "overview " + r);
+        !p.doc.querySelector("#main.loading"), "overview " + r);
       const rows = p.doc.querySelectorAll("#main a.row");
       assert.equal(rows.length, 5, r);
       p.w.location.hash = `#/m/web-1?r=${r}`;
-      await until(() => p.doc.querySelector("#main .chart path.line"), "machine " + r);
+      await until(() => p.doc.querySelector("#main:not(.loading) .chart path.line"), "machine " + r);
       checkMachine(p, r !== "1h" && r !== "24h");
     }
     assert.deepEqual(p.errors, []);
@@ -195,7 +195,7 @@ test("a failed refresh says so at the top and keeps the last data", async () => 
     p.w.document.dispatchEvent(new p.w.Event("visibilitychange"));
     await until(() => /Could not refresh/.test(p.doc.querySelector("#sentence").textContent), "failure sentence");
     assert.equal(p.doc.querySelectorAll("#main a.row").length, 5);
-    assert.match(p.doc.querySelector("#sentence").textContent, /Showing the last data/);
+    assert.match(p.doc.querySelector("#sentence").textContent, /Showing data from .+ old\./);
   } finally { p.close(); }
 });
 
@@ -297,4 +297,154 @@ test("refresh: the full series once, then only the state each minute, the full s
 test("demo data: only=state keeps name, state, first, last and drops the rest", () => {
   const d = generate("7d", NOW, 0, "state");
   for (const m of d.machines) assert.deepEqual(Object.keys(m), ["name", "state", "first", "last"]);
+});
+
+const row = (p, name) => [...p.doc.querySelectorAll("a.row")].find((a) => a.querySelector(".name").textContent === name);
+const text = (p, sel) => p.doc.querySelector(sel).textContent.replaceAll("\u00a0", " ");
+const press = (p, el, key) => el.dispatchEvent(new p.w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+const wake = (p) => p.doc.dispatchEvent(new p.w.Event("visibilitychange"));
+// opens the demo data, changed by `edit`, and waits for its rows
+async function withData(edit, hash = "#/?r=24h", now = NOW) {
+  const p = open(workerHtml, (r) => {
+    const d = generate(r, now, 0);
+    edit?.(d, Object.fromEntries(d.machines.map((m) => [m.name, m])));
+    return Promise.resolve(d);
+  }, hash);
+  await until(() => p.doc.querySelector("#main a.row, #main .chart, #main .empty code"), "page");
+  return p;
+}
+
+test("back returns to the scroll position and the opened row, also after a range change", async () => {
+  const p = await withData();
+  try {
+    for (const leave of [() => p.w.history.back(), () => p.doc.querySelector("a.back").click()]) {
+      p.doc.documentElement.scrollTop = 500;
+      row(p, "edge").click();
+      await until(() => p.doc.querySelector(".mh h2")?.textContent === "edge", "machine view");
+      assert.equal(p.doc.documentElement.scrollTop, 0, "going in starts at the top");
+      leave();
+      await until(() => p.doc.activeElement === row(p, "edge"), "focus on the opened row");
+      assert.equal(p.doc.documentElement.scrollTop, 500);
+    }
+    row(p, "edge").click();
+    await until(() => p.doc.querySelector(".mh h2"), "machine view");
+    p.doc.querySelector('[data-fk="range:7d"]').click();
+    await until(() => p.doc.querySelector("path.band"), "7d");
+    p.doc.querySelector("a.back").click();
+    await until(() => p.doc.activeElement === row(p, "edge"), "focus after a range change");
+    assert.equal(p.doc.documentElement.scrollTop, 500);
+  } finally { p.close(); }
+});
+
+test("old data says its date and age, and the axis does not end in now", async () => {
+  let clock = 0, fail = false;
+  const real = NOW * 1000;
+  const p = open(workerHtml, (r, only) => (fail ? Promise.reject(new Error("down")) : Promise.resolve(generate(r, NOW, 0, only))));
+  p.w.Date.now = () => real + clock;
+  try {
+    await until(() => p.doc.querySelectorAll("#main a.row").length === 5, "rows");
+    assert.equal(text(p, ".axis .now"), "now");
+    fail = true;
+    clock = 30 * 3600000;
+    wake(p);
+    await until(() => /Could not refresh/.test(text(p, "#sentence")), "notice");
+    assert.match(text(p, "#sentence"), /Showing data from \d+ Dec \d\d:\d\d, 30 h old/);
+    assert.match(text(p, ".axis .now"), /^\d+ Dec \d\d:\d\d$/);
+    assert.match(text(p, "#foot"), /Updated \d+ Dec \d\d:\d\d/);
+    clock += 3600000;
+    wake(p);
+    await until(() => /31 h old/.test(text(p, "#sentence")), "age recounted");
+  } finally { p.close(); }
+});
+
+test("90 days: 2 hours of silence are marked and the key says what a mark means", async () => {
+  let at = 0;
+  const p = await withData((d, m) => {
+    m["db-1"].segments = m["db-1"].segments.map((s) => (s === null ? s : 1));
+    m["db-1"].segments[40] = 0.917;
+    m.edge.segments[50] = 0;
+    m.edge.first = d.from;
+    const a = d.from + 50 * d.seg;
+    m.edge.points = [];
+    for (let t = d.from; t < d.to; t += d.step) if (t < a || t >= a + d.seg) m.edge.points.push([t, 20, 40, 30, 10, 30, 39, 41, 30, 30]);
+    at = [(50 * d.seg) / (d.to - d.from) * 1000, (51 * d.seg) / (d.to - d.from) * 1000];
+  }, "#/?r=90d");
+  try {
+    assert.ok(row(p, "db-1").querySelector(".rail .seg.part"), "2 h missing in a day");
+    const runs = [...row(p, "edge").querySelector(".spark.area path").getAttribute("d").matchAll(/M([\d.]+) 100(.*?)V100Z/g)]
+      .map((x) => [+x[1], +[...x[2].matchAll(/H([\d.]+)/g)].at(-1)[1]]);
+    assert.ok(runs.every(([a, b]) => b <= at[0] + 0.1 || a >= at[1] - 0.1), "no CPU across the silent day: " + JSON.stringify(runs));
+    assert.match(text(p, ".key"), /15 min or more missing in a day/);
+    assert.doesNotMatch(text(p, ".key"), /only where/);
+    p.w.location.hash = "#/m/db-1?r=90d";
+    await until(() => p.doc.querySelector("#main:not(.loading) .panel .bar"), "bar");
+    assert.ok(p.doc.querySelector(".panel .bar .seg.part"), "same rule on the machine page");
+  } finally { p.close(); }
+});
+
+test("a few missing minutes get the fainter mark, not the checker", async () => {
+  const p = await withData((d, m) => { m["db-1"].segments[10] = 0.999; }, "#/m/db-1?r=90d");
+  try {
+    assert.equal(p.doc.querySelectorAll(".panel .bar .seg")[10].className, "seg minor");
+  } finally { p.close(); }
+});
+
+test("a time label at the right edge of a chart ends there instead of being cut", async () => {
+  const p = await withData(null, "#/m/db-1?r=24h", new Date(2025, 11, 23, 0, 1).getTime() / 1000);
+  try {
+    const last = [...p.doc.querySelectorAll(".chart:last-child svg text")].at(-1);
+    assert.equal(last.textContent, "23 Dec");
+    assert.equal(last.getAttribute("text-anchor"), "end");
+  } finally { p.close(); }
+});
+
+test("a revoked machine's numbers are not flagged", async () => {
+  const p = await withData((d, m) => { m["db-1"].state = "revoked"; });
+  try {
+    assert.equal(row(p, "db-1").querySelectorAll(".crit, .warn, .flag").length, 0);
+  } finally { p.close(); }
+});
+
+test("the machine page says critical, and the arrow keys are announced", async () => {
+  const p = await withData(null, "#/m/db-1?r=24h");
+  try {
+    assert.match(text(p, ".readout .rv.crit"), /Disk critical/);
+    const live = p.doc.querySelector('body > [aria-live="polite"]');
+    assert.equal(live.textContent, "", "nothing before a key press");
+    press(p, p.doc.querySelector(".charts"), "Home");
+    assert.match(live.textContent, /CPU [\d.]+%.*Disk [\d.]+% critical/);
+    press(p, p.doc.querySelector(".panel .bar"), "Home");
+    assert.match(live.textContent, /reported|first sample/);
+  } finally { p.close(); }
+});
+
+test("the sentence names the most recent silence first and keeps a revoked machine apart", async () => {
+  const p = await withData((d, m) => {
+    Object.assign(m["web-1"], { state: "silent", last: { ...m["web-1"].last, ts: d.to - 1200 } });
+    m["db-1"].state = "revoked";
+  });
+  try {
+    assert.match(text(p, "#sentence .txt"), /^3 machines are not reporting: web-1 for .+, nas for .+ \(1 other is revoked\)$/);
+  } finally { p.close(); }
+});
+
+test("a range change keeps the old picture, marked as loading", async () => {
+  let release;
+  const p = open(workerHtml, (r) => (r === "7d" ? new Promise((done) => { release = () => done(generate(r, NOW, 0)); }) : demoSource(r)));
+  try {
+    await until(() => p.doc.querySelectorAll("#main a.row").length === 5, "rows");
+    p.doc.querySelector('[data-fk="range:7d"]').click();
+    await until(() => p.doc.querySelector("#main.loading"), "loading");
+    assert.equal(p.doc.querySelectorAll("#main a.row").length, 5);
+    assert.match(text(p, ".row.head"), /Loading 7 days/);
+    release();
+    await until(() => !p.doc.querySelector("#main.loading") && /last 7 days/.test(text(p, ".row.head")), "7 days");
+  } finally { p.close(); }
+});
+
+test("no machines: said once", async () => {
+  const p = await withData((d) => { d.machines = []; });
+  try {
+    assert.equal(p.doc.body.textContent.split("No machines yet").length - 1 - [...p.doc.querySelectorAll("script")].reduce((n, s) => n + s.textContent.split("No machines yet").length - 1, 0), 1);
+  } finally { p.close(); }
 });
