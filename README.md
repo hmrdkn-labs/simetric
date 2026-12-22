@@ -4,7 +4,7 @@ CPU, memory and disk for a handful of machines, as one page, on one Cloudflare W
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark-1440.png">
-  <img alt="The overview page: one row per machine, with CPU, memory and disk charts and how much of the time each machine reported." src="docs/screenshots/overview-light-1440.png">
+  <img alt="The overview page: one line per machine, silent ones first, with CPU, memory and disk now and CPU over the last 24 hours in dots." src="docs/screenshots/overview-light-1440.png">
 </picture>
 
 **[Live demo](https://getsimetric.hamardikan.com/demo/)**: the real page, on made-up data.

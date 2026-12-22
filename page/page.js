@@ -646,7 +646,7 @@
     rp.appendChild(repBar(m, d));
     rp.appendChild(shareEl(m));
     var lg = el("div", { "class": "legend" });
-    [["full", "every minute reported"], ["minor", gapWords(d) && "fewer missing"], ["part", gapWords(d)], ["none", "nothing reported"], ["null", "before the first sample"]].forEach(function (x) {
+    [["full", "every minute reported"], ["minor", gapWords(d) && "a few minutes missing"], ["part", gapWords(d)], ["none", "nothing reported"], ["null", "before the first sample"]].forEach(function (x) {
       if (!x[1]) return;
       var sp = el("span");
       var i = el("i", { "class": "seg " + x[0] });

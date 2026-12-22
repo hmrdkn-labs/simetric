@@ -154,7 +154,7 @@ arrived. So the page says **reporting**, not uptime.
 - A minute counts as reported when it has a sample. The reporting share of a range is reported
   minutes over the minutes since the later of the range's start and the machine's first sample.
 - **The reporting bar** is about 60 to 90 segments across the range. Each segment is full colour
-  at 100%, amber when part is missing, red when none arrived, empty before the machine existed.
+  at 100%, in a pattern when part is missing, red when none arrived, empty before the machine existed.
   Pointing at a segment gives its time and its share. The share for the whole range is printed
   beside it, to one decimal.
 - **Stored so it outlives the 90 days:** `hourly` gains `n` (samples in that hour, 0 to 60), and
@@ -193,7 +193,7 @@ arrived. So the page says **reporting**, not uptime.
 | Default | Built as |
 |---|---|
 | The word for uptime | "Reporting", because a sleeping laptop and a dead server look the same to it. A per-machine "sleeps sometimes" flag would fix that; not built. |
-| Meter colours | Amber from 80%, red from 90%, for all three metrics. |
+| Levels | A framed number from 80%, filled red from 90%, for all three metrics. |
 | Landing page address | `getsimetric.hamardikan.com`, a DNS record pointing at GitHub Pages. |
 | Internal papers in the public repo | Removed on 2026-12-20, from the history too: the brief and the build reports. |
 
