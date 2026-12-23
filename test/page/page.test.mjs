@@ -59,7 +59,7 @@ function checkOverview(p, n = 5) {
     assert.equal(r.querySelectorAll(".m b").length, 3, "three values");
     for (const b of r.querySelectorAll(".m b")) assert.match(b.textContent, /^\d+(\.\d)?%$/);
     for (const l of r.querySelectorAll(".spark path")) assert.match(l.getAttribute("d"), /^M/, "empty strip");
-    assert.match(r.textContent, /\d+\.\d% of minutes reported/, "the strip in words");
+    assert.match(r.textContent, /uptime \d+\.\d%/, "the strip in words");
     assert.ok(r.querySelector(".state").textContent.trim().length > 0, "a word beside the dot");
   }
   return rows;
@@ -76,7 +76,7 @@ function checkMachine(p, averaged) {
   assert.match(charts[1].querySelector(".t").textContent, /\d\sGB/, "memory in bytes");
   assert.match(charts[2].querySelector(".t").textContent, /\d\s(GB|TB)/, "disk in bytes");
   assert.ok(p.doc.querySelectorAll(".panel .bar .seg").length >= 24, "reporting bar");
-  assert.match(p.doc.querySelector(".panel .share").textContent, /\d+\.\d% reporting/);
+  assert.match(p.doc.querySelector(".panel .share").textContent, /\d+\.\d% uptime/);
   assert.equal(p.doc.querySelectorAll(".readout .rv").length, 3, "cursor readout reads all three");
   assert.ok(p.doc.querySelector("a.back"), "way back");
 }
@@ -478,7 +478,7 @@ test("used of total, cores, peak and the share come from the data", async () => 
     assert.deepEqual(of("db-1"), ["of 1 core", "5.3 of 8.0 GB", "412 of 500 GB"]);
     const l = data.nas.last;
     assert.equal(of("nas")[2], `${(l.disk_used / 1e12).toFixed(2)} of 8.0 TB`);
-    assert.equal(row(p, "db-1").querySelector(".fx").textContent, "peak 87%99.4% reported");
+    assert.equal(row(p, "db-1").querySelector(".fx").textContent, "CPU peak 87%99.4%");
   } finally { p.close(); }
 });
 

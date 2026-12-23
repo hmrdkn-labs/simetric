@@ -131,15 +131,15 @@
       <h3>What happened before it stopped</h3>
       <p>Open a machine for CPU, memory and disk on one time axis. A short spike stays visible, even over 90 days.</p>
       <picture>
-        <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="screenshots/machine-dark-390.png" width="780" height="2850">
-        <source media="(max-width: 700px)" srcset="screenshots/machine-light-390.png" width="780" height="2850">
+        <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="screenshots/machine-dark-390.png" width="780" height="2894">
+        <source media="(max-width: 700px)" srcset="screenshots/machine-light-390.png" width="780" height="2894">
         <source media="(prefers-color-scheme: dark)" srcset="screenshots/machine-dark-1440.png">
-        <img src="screenshots/machine-light-1440.png" width="1440" height="1154" loading="lazy" alt="The page for one machine, web-1: a bar of how much of the last 7 days it reported, and three charts on one time axis for CPU, memory and disk.">
+        <img src="screenshots/machine-light-1440.png" width="1440" height="1158" loading="lazy" alt="The page for one machine, web-1: a bar of how much of the last 7 days it reported, and three charts on one time axis for CPU, memory and disk.">
       </picture>
     </div>
     <div>
-      <h3>Reporting, not uptime</h3>
-      <p>simetric only knows whether a sample arrived. A machine that is off, asleep or without a network looks the same to it, so it never says "down".</p>
+      <h3>Uptime, and what it counts</h3>
+      <p>The share of minutes in which a sample arrived. A machine that is off, asleep or without a network looks the same to simetric, so it never says "down".</p>
     </div>
   </div>
 </section>
@@ -162,7 +162,7 @@
   <ul class="decided">
     <li>Three numbers per machine, once a minute. Nothing else.</li>
     <li>No program that stays running on your machines, and no <code>sudo</code>.</li>
-    <li>It says "reporting", because that is all it knows.</li>
+    <li>It never says "down", because it cannot know that.</li>
     <li>This page has no tracker.</li>
   </ul>
 </section>

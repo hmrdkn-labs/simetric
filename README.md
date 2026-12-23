@@ -256,10 +256,10 @@ each machine, every minute          Cloudflare                          you
   kept forever.
 - **The page** (`GET /`) is drawn by the page itself, with no chart library. Ranges: 1 hour,
   24 hours, 7 days, 90 days, all. For each machine it shows the three charts, the average and
-  the peak, and how much of the range the machine reported.
-- **Reporting, not uptime.** A minute counts as reported when a sample for it arrived. That
-  says the sender reached the Worker. It does not say the machine was up and serving, and a
-  sleeping laptop shows as not reporting.
+  the peak, and its uptime.
+- **Uptime is the share of minutes in which a sample arrived.** That says the sender reached
+  the Worker. It does not say your services were up, and time a laptop sleeps or is offline
+  counts against it.
 
 ## Why a Worker with D1, and not OpenObserve, Grafana or Prometheus
 

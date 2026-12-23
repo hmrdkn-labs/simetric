@@ -135,12 +135,12 @@ Three questions, in the order a person asks them:
 2. **Which machine, and since when?** One row per machine, all rows on the same time axis:
    name and state, the three current values, each with a level bar (another pattern and colour from
    80% and from 90%, and a word) and what it is a share of, and one strip for the chosen range: CPU in
-   dots over a reporting bar (green, amber where part is missing, red where nothing came), with the
-   peak and the share reported. Each metric has one colour everywhere. Silent machines first, then late ones, then by name.
+   dots over an uptime bar (green, amber where part is missing, red where nothing came), with the
+   peak and the uptime in large figures beside it. Each metric has one colour everywhere. Silent machines first, then late ones, then by name.
 3. **What happened on it?** Choosing a row opens that machine (`#/m/<name>`, the back button
    works): three large charts stacked on one time axis with one shared cursor that reads all
    three values at a time; on ranges drawn from averages, a faint band from the minimum to the
-   maximum behind the average line, so a spike is not averaged away; the reporting bar; and per
+   maximum behind the average line, so a spike is not averaged away; the uptime bar; and per
    metric the average and the peak for the range, with memory and disk also in bytes.
 
 Kept: ranges 1 hour, 24 hours, 7 days, 90 days, all; light and dark from the system setting;
@@ -150,11 +150,12 @@ and at phone width; refreshes each minute while visible.
 ### 9.2 Uptime, said honestly
 
 simetric cannot tell "off" from "asleep" from "no network": it only knows whether a sample
-arrived. So the page says **reporting**, not uptime.
+arrived. The page calls the share of those minutes **uptime** (Dika, 2026-12-23), says under the table
+what it counts, and never says "down".
 
-- A minute counts as reported when it has a sample. The reporting share of a range is reported
+- A minute counts as reported when it has a sample. The uptime of a range is reported
   minutes over the minutes since the later of the range's start and the machine's first sample.
-- **The reporting bar** is about 60 to 90 segments across the range. Each segment is green
+- **The uptime bar** is about 60 to 90 segments across the range. Each segment is green
   at 100%, in a pattern when part is missing, red when none arrived, empty before the machine existed.
   Pointing at a segment gives its time and its share. The share for the whole range is printed
   beside it, to one decimal.
@@ -193,7 +194,7 @@ arrived. So the page says **reporting**, not uptime.
 
 | Default | Built as |
 |---|---|
-| The word for uptime | "Reporting", because a sleeping laptop and a dead server look the same to it. A per-machine "sleeps sometimes" flag would fix that; not built. |
+| The word for uptime | "Uptime" for the share, chosen by Dika on 2026-12-23; "reporting" for the state, because a sleeping laptop and a dead server look the same to it. A per-machine "sleeps sometimes" flag would fix that; not built. |
 | Levels | Amber stripes from 80%, solid red from 90%, and a word, for all three metrics. |
 | Landing page address | `getsimetric.hamardikan.com`, a DNS record pointing at GitHub Pages. |
 | Internal papers in the public repo | Removed on 2026-12-20, from the history too: the brief and the build reports. |

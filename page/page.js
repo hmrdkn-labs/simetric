@@ -356,7 +356,7 @@
     bar.setAttribute("tabindex", "0");
     bar.setAttribute("role", "group");
     bar.setAttribute("data-fk", "bar");
-    bar.setAttribute("aria-label", "Reporting bar, " + m.segments.length + " segments. Left and right arrow keys read each segment.");
+    bar.setAttribute("aria-label", "Uptime bar, " + m.segments.length + " segments. Left and right arrow keys read each segment.");
     var segs = bar.children;
     var go = function (i) {
       if (i < 0 || i >= segs.length) return;
@@ -386,9 +386,9 @@
   }
   function shareEl(m) {
     var s = el("div", { "class": "share" });
-    if (m.share === null) { s.textContent = "no reporting data in this range"; return s; }
+    if (m.share === null) { s.textContent = "no uptime data in this range"; return s; }
     s.appendChild(el("b", {}, m.share.toFixed(1) + "%"));
-    s.appendChild(document.createTextNode(" reporting"));
+    s.appendChild(document.createTextNode(" uptime, " + SPANS[data.range]));
     return s;
   }
 
@@ -453,10 +453,11 @@
       s.appendChild(svg("path", { d: paths[layer] }));
       box.appendChild(s);
     });
-    // Under the CPU, the reporting bar: reported, partly missing (isGap) or nothing; bare before
+    // Under the CPU, the uptime bar, in blocks of one segment: reported, partly missing (isGap) or nothing; bare before
     // the first sample. Equal neighbours are one piece.
     var rail = el("span", { "class": "bar rail" });
     var span = Math.max(1, d.to - d.from);
+    rail.style.setProperty("--block", (d.seg / span * 100) + "%");
     var kinds = m.segments.map(function (s, k) { return s === null ? "" : s <= 0 ? "none" : isGap(s, segLen(m, d, k)) ? "part" : "ok"; });
     for (var i = 0, j; i < kinds.length; i = j) {
       for (j = i + 1; j < kinds.length && kinds[j] === kinds[i]; j++);
@@ -497,18 +498,18 @@
     c.appendChild(el("span", { "class": "of" }, of));
     return c;
   }
-  // CPU's peak, which the small picture hides, and the share reported beside the reporting bar
+  // CPU's peak, which the small picture hides, and the uptime beside its bar
   function extras(m) {
     var x = el("span", { "class": "fx", "aria-hidden": "true" });
-    x.appendChild(el("span", { "class": "peak" }, m.stats ? "peak " + pct(m.stats.cpu.max) : ""));
-    x.appendChild(el("span", { "class": "got" }, m.share === null ? "no data" : m.share.toFixed(1) + "% reported"));
+    x.appendChild(el("span", { "class": "peak" }, m.stats ? "CPU peak " + pct(m.stats.cpu.max) : ""));
+    x.appendChild(el("b", { "class": "up" }, m.share === null ? "—" : m.share.toFixed(1) + "%"));
     return x;
   }
   // what the strip shows, in words
   function facts(m, d) {
     var s = ". " + SPANS[d.range] + ": ";
-    if (m.share === null) return s + "no reporting data";
-    s += m.share.toFixed(1) + "% of minutes reported";
+    if (m.share === null) return s + "no uptime data";
+    s += "uptime " + m.share.toFixed(1) + "%";
     if (m.stats) s += ", CPU average " + pct(m.stats.cpu.avg) + ", peak " + pct(m.stats.cpu.max);
     return s;
   }
@@ -545,7 +546,7 @@
     t.appendChild(el("span", { "class": "cap" }, loading ? "Loading " + rangeName(range) + "…" : "CPU, " + SPANS[d.range]));
     t.appendChild(el("span", { "class": "axis" }));
     a.appendChild(t);
-    a.appendChild(el("span", { "class": "fx" }));
+    a.appendChild(el("span", { "class": "fx" }, "Uptime"));
     return a;
   }
   // as many labels as the strip has room for; none touches its neighbour, the end or the edge
@@ -735,7 +736,7 @@
 
     var rp = el("div", { "class": "panel" });
     var rh = el("div", { "class": "t" });
-    rh.appendChild(el("h3", {}, "Reporting"));
+    rh.appendChild(el("h3", {}, "Uptime"));
     rh.appendChild(el("span", {}, loading ? "Loading " + rangeName(range) + "…" : m.first ? "first sample " + stamp(m.first) : "no sample yet"));
     rp.appendChild(rh);
     rp.appendChild(repBar(m, d));
@@ -864,7 +865,7 @@
       (data ? "Updated " + since(data.now) +
         (since(drawnNow) !== since(data.now) ? " (charts drawn " + since(drawnNow) + ")" : "") +
         ", refreshes every minute while this tab is open. " : "") +
-      "Reporting means a sample arrived; simetric cannot tell off from asleep.";
+      "Uptime is the share of minutes in which a sample arrived; off, asleep and offline look the same.";
     document.title = (route.name != null ? route.name + " · " : "") + "simetric";
     if (fk) {
       var again = document.querySelector('[data-fk="' + fk.replace(/"/g, '\\"') + '"]');
