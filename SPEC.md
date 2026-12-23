@@ -133,9 +133,10 @@ Three questions, in the order a person asks them:
 1. **Is everything all right now?** One sentence at the top: "All 5 machines reporting", or
    "laptop has not reported for 14 min". Never colour alone: a word goes with every dot.
 2. **Which machine, and since when?** One row per machine, all rows on the same time axis:
-   name and state, the three current values as numbers (framed from 80%, filled red from 90%), and
-   one strip for the chosen range: CPU in dots, drawn only where samples arrived, with a mark under
-   missing time. Silent machines first, then late ones, then by name.
+   name and state, the three current values, each with a level bar (another pattern and colour from
+   80% and from 90%, and a word) and what it is a share of, and one strip for the chosen range: CPU in
+   dots over a reporting bar (green, amber where part is missing, red where nothing came), with the
+   peak and the share reported. Each metric has one colour everywhere. Silent machines first, then late ones, then by name.
 3. **What happened on it?** Choosing a row opens that machine (`#/m/<name>`, the back button
    works): three large charts stacked on one time axis with one shared cursor that reads all
    three values at a time; on ranges drawn from averages, a faint band from the minimum to the
@@ -153,7 +154,7 @@ arrived. So the page says **reporting**, not uptime.
 
 - A minute counts as reported when it has a sample. The reporting share of a range is reported
   minutes over the minutes since the later of the range's start and the machine's first sample.
-- **The reporting bar** is about 60 to 90 segments across the range. Each segment is full colour
+- **The reporting bar** is about 60 to 90 segments across the range. Each segment is green
   at 100%, in a pattern when part is missing, red when none arrived, empty before the machine existed.
   Pointing at a segment gives its time and its share. The share for the whole range is printed
   beside it, to one decimal.
@@ -193,7 +194,7 @@ arrived. So the page says **reporting**, not uptime.
 | Default | Built as |
 |---|---|
 | The word for uptime | "Reporting", because a sleeping laptop and a dead server look the same to it. A per-machine "sleeps sometimes" flag would fix that; not built. |
-| Levels | A framed number from 80%, filled red from 90%, for all three metrics. |
+| Levels | Amber stripes from 80%, solid red from 90%, and a word, for all three metrics. |
 | Landing page address | `getsimetric.hamardikan.com`, a DNS record pointing at GitHub Pages. |
 | Internal papers in the public repo | Removed on 2026-12-20, from the history too: the brief and the build reports. |
 

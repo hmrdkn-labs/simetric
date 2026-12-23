@@ -7,8 +7,8 @@ What changes for someone who runs a copy. Newest first.
 - **One alert, when a machine goes silent** (optional): an [email](README.md#alerts), sent free
   through your own Cloudflare account, and one when it returns. Or a webhook. `bin/simetric machine alerts <name>
   on|off`; on by default. `machine list` shows the setting.
-- **A new page:** one line per machine, silent ones first, CPU over time in dots where samples
-  arrived and nothing where they did not.
+- **A new page:** one line per machine, silent ones first. A level bar for CPU, memory and disk,
+  used of total, CPU over time in dots with its peak, and when the machine reported.
 - **A new D1 migration** (`migrations/0003_alerts.sql`, two columns added to `machines`).
   **Every copy that updates runs `bin/simetric migrate`, before the deploy**, with or without
   alerts: the new `bin/simetric` needs the columns too.
