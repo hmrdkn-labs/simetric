@@ -2,7 +2,7 @@
 
 What changes for someone who runs a copy. Newest first.
 
-## Unreleased
+## 1.1.0 (2026-12-23)
 
 - **One alert, when a machine goes silent** (optional): an [email](README.md#alerts), sent free
   through your own Cloudflare account, and one when it returns. Or a webhook. `bin/simetric machine alerts <name>
