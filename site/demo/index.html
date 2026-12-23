@@ -76,8 +76,8 @@ h1 a { display: inline-flex; align-items: center; min-height: 44px; min-width: 4
 /* overview: a timetable */
 .rows { list-style: none; margin: 0; padding: 0; border-bottom: 2px solid var(--ink); }
 .rows li + li { border-top: 1px solid var(--line); }
-.row { display: grid; grid-template-columns: 188px 224px repeat(3, 116px) minmax(0, 1fr); grid-template-areas: "who state cpu mem disk strip";
-  column-gap: 12px; align-items: center; height: 64px; text-decoration: none; position: relative; }
+.row { display: grid; grid-template-columns: 150px 232px repeat(3, 112px) minmax(0, 1fr) 100px; grid-template-areas: "who state cpu mem disk strip fx";
+  column-gap: 12px; align-items: center; height: 76px; text-decoration: none; position: relative; }
 .row:focus-visible { outline-offset: -3px; }
 a.row:active { background: var(--wash); }
 @media (hover: hover) and (pointer: fine) { a.row:hover { background: var(--wash); } }
@@ -543,6 +543,15 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
     while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
     return n.toFixed(i < 3 ? 0 : 1) + "\u00a0" + u[i];
   }
+  // "5.3 of 8.0 GB": both in the total's unit
+  function usedOf(used, total) {
+    var u = ["B", "KB", "MB", "GB", "TB"], i = 0, k = 1;
+    while (total / k >= 1000 && i < u.length - 1) { k *= 1000; i++; }
+    // in TB one decimal would round 915 GB away
+    function n(v, dp) { v /= k; return v.toFixed(i < 3 || v >= 100 ? 0 : dp); }
+    return n(used, i < 4 ? 1 : 2) + " of " + n(total, 1) + "\u00a0" + u[i];
+  }
+  function coresWord(n) { return n + (n === 1 ? " core" : " cores"); }
   function pct(v) { return (v < 10 ? v.toFixed(1) : String(Math.round(v))) + "%"; }
   function pct1(v) { return v.toFixed(1) + "%"; }
   function stepWord(s) { return s >= 3600 ? s / 3600 + (s === 3600 ? " hour" : " hours") : s / 60 + " min"; }
@@ -1066,10 +1075,23 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
       if (mark) s.appendChild(mark);
       s.appendChild(document.createTextNode(words));
       key.appendChild(s);
-    });
-    key.appendChild(el("span", {}, "Blank: before the first sample."));
-    key.appendChild(el("span", {}, "Grey numbers are the last ones received."));
-    key.appendChild(el("span", {}, "A framed number is 80% or more, a filled one 90% or more."));
+    }
+    function swatch(cls) { return el("i", { "class": "seg " + cls, "aria-hidden": "true" }); }
+    function barSwatch(cls, v) {
+      var s = el("span", { "class": "m cpu " + cls, "aria-hidden": "true" });
+      s.appendChild(levelBar(v));
+      return s;
+    }
+    item(barSwatch("", 50), "used, with ticks at 80% and 90%");
+    item(barSwatch("warn", 85), "80% or more");
+    item(barSwatch("crit", 95), "90% or more");
+    item(swatch("ok"), "reported");
+    if (gapWords(d)) item(swatch("part"), gapWords(d));
+    item(swatch("none"), "nothing reported");
+    item(null, "Blank: before the first sample.");
+    if (oneSample) item(null, "CPU is drawn only where the machine reported.");
+    item(null, "Sparse dots above the line are the highest value.");
+    item(null, "Grey numbers are the last ones received.");
     wrap.appendChild(key);
   }
   // What the segments prove: the run of fully reported segments up to now. The share has three
