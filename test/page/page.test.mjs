@@ -127,7 +127,7 @@ test("overview: silent first, then late, then by name; machines named in the sen
   } finally { p.close(); }
 });
 
-test("overview: the marks under a strip are only what is missing", async () => {
+test("overview: the reporting bar marks what is missing", async () => {
   const p = open(workerHtml, demoSource);
   try {
     await until(() => p.doc.querySelectorAll("#main a.row").length === 5, "rows");
@@ -135,6 +135,7 @@ test("overview: the marks under a strip are only what is missing", async () => {
     assert.ok(row("web-1").querySelector(".rail .seg.none"), "web-1's gap is marked");
     assert.ok(row("nas").querySelector(".rail .seg.none"), "the silence is marked");
     assert.equal(row("db-1").querySelectorAll(".rail .seg.none").length, 0);
+    assert.ok(row("db-1").querySelector(".rail .seg.ok"), "reported time is drawn");
     assert.equal(row("edge").querySelectorAll(".rail .seg.none").length, 0, "nothing before the first sample");
     // the line over the CPU breaks at web-1's gap
     assert.equal(row("web-1").querySelector(".spark.edge path").getAttribute("d").split("M").length, 3);
@@ -401,7 +402,7 @@ test("a time label at the right edge of a chart ends there instead of being cut"
 test("a revoked machine's numbers are not flagged", async () => {
   const p = await withData((d, m) => { m["db-1"].state = "revoked"; });
   try {
-    assert.equal(row(p, "db-1").querySelectorAll(".crit, .warn, .flag").length, 0);
+    assert.equal(row(p, "db-1").querySelectorAll(".crit, .warn, .lv").length, 0);
   } finally { p.close(); }
 });
 
@@ -447,4 +448,73 @@ test("no machines: said once", async () => {
   try {
     assert.equal(p.doc.body.textContent.split("No machines yet").length - 1 - [...p.doc.querySelectorAll("script")].reduce((n, s) => n + s.textContent.split("No machines yet").length - 1, 0), 1);
   } finally { p.close(); }
+});
+
+test("each level bar is filled to its number, with its level", async () => {
+  const p = await withData();
+  try {
+    const cells = [...p.doc.querySelectorAll("a.row .m")];
+    assert.equal(cells.length, 15);
+    for (const c of cells) {
+      const shown = parseFloat(c.querySelector("b").textContent);
+      const fill = parseFloat(c.querySelector(".lvl .fill").style.width);
+      assert.ok(Math.abs(fill - shown) <= (shown < 10 ? 0.05 : 0.5), `${fill} against ${shown}`);
+      assert.equal(c.classList.contains("crit"), fill >= 90);
+      assert.equal(c.classList.contains("warn"), fill >= 80 && fill < 90);
+    }
+  } finally { p.close(); }
+});
+
+test("used of total, cores, peak and the share come from the data", async () => {
+  let data;
+  const p = await withData((d, m) => {
+    data = m;
+    Object.assign(m["db-1"].last, { mem_used: 5.3e9, mem_total: 8e9, disk_used: 412e9, disk_total: 500e9, cpu_cores: 1 });
+    m["db-1"].share = 99.4;
+    m["db-1"].stats.cpu.max = 87;
+  });
+  try {
+    const of = (name) => [...row(p, name).querySelectorAll(".of")].map((e) => e.textContent.replaceAll("\u00a0", " "));
+    assert.deepEqual(of("db-1"), ["of 1 core", "5.3 of 8.0 GB", "412 of 500 GB"]);
+    const l = data.nas.last;
+    assert.equal(of("nas")[2], `${(l.disk_used / 1e12).toFixed(2)} of 8.0 TB`);
+    assert.equal(row(p, "db-1").querySelector(".fx").textContent, "peak 87%99.4% reported");
+  } finally { p.close(); }
+});
+
+test("the summary counts the states and names the fullest disk", async () => {
+  const p = await withData((d, m) => { Object.assign(m["db-1"].last, { disk_used: 920e9, disk_total: 1000e9 }); });
+  try {
+    const s = text(p, "#summary");
+    assert.match(s, /3 reporting.*1 late.*1 silent/);
+    assert.match(s, /Fullest disk: db-1, 92%, 80\.0 GB left$/);
+    p.w.location.hash = "#/m/db-1?r=24h";
+    await until(() => p.doc.querySelector("#summary").hidden, "no summary on the machine page");
+    assert.match(text(p, ".chart.disk .t"), /80\.0 GB free of 1\.0 TB at last sample/);
+    assert.match(text(p, ".chart.cpu .t"), /8 cores/);
+  } finally { p.close(); }
+  const all = await withData((d) => { d.machines = d.machines.filter((m) => m.state === "reporting"); });
+  try {
+    assert.equal(all.doc.querySelector("#summary .counts"), null, "the sentence already says all report");
+  } finally { all.close(); }
+});
+
+test("a fuller disk of a silent machine is said to be from when it was last heard", async () => {
+  const p = await withData((d, m) => { m.nas.last.disk_used = m.nas.last.disk_total * 0.99; });
+  try {
+    assert.match(text(p, "#summary"), /Fullest disk: nas, 99%, .+ left when last heard/);
+  } finally { p.close(); }
+});
+
+test("an unbroken run is claimed only when the segments prove it", async () => {
+  const run = async (edit, range = "24h") => {
+    const p = await withData((d, m) => edit(m["db-1"], d), `#/m/db-1?r=${range}`);
+    try { return p.doc.querySelector(".run").textContent || null; } finally { p.close(); }
+  };
+  const full = (m) => { m.segments = m.segments.map(() => 1); };
+  assert.equal(await run(full), "Every minute reported in the last 24 hours.");
+  assert.match(await run((m) => { full(m); m.segments[10] = 0.95; }), /^Every minute reported since .*\d\d:\d\d\.$/);
+  assert.equal(await run((m) => { full(m); m.segments[m.segments.length - 1] = 0.95; }), null);
+  assert.equal(await run((m) => { full(m); m.state = "late"; }), null);
+  assert.equal(await run((m, d) => { full(m); d.seg = 200000; }, "all"), null, "too coarse to prove");
 });

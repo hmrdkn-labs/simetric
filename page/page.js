@@ -33,6 +33,7 @@
   var main = document.getElementById("main");
   var sentenceEl = document.getElementById("sentence");
   var footEl = document.getElementById("foot");
+  var summaryEl = document.getElementById("summary");
   var tipEl = document.getElementById("tip");
   // what the arrow keys read, for a screen reader; pointer moves are not announced
   var liveEl = el("div", { "class": "sr", "aria-live": "polite" });
@@ -71,6 +72,15 @@
     while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
     return n.toFixed(i < 3 ? 0 : 1) + "\u00a0" + u[i];
   }
+  // "5.3 of 8.0 GB": both in the total's unit
+  function usedOf(used, total) {
+    var u = ["B", "KB", "MB", "GB", "TB"], i = 0, k = 1;
+    while (total / k >= 1000 && i < u.length - 1) { k *= 1000; i++; }
+    // in TB one decimal would round 915 GB away
+    function n(v, dp) { v /= k; return v.toFixed(i < 3 || v >= 100 ? 0 : dp); }
+    return n(used, i < 4 ? 1 : 2) + " of " + n(total, 1) + "\u00a0" + u[i];
+  }
+  function coresWord(n) { return n + (n === 1 ? " core" : " cores"); }
   function pct(v) { return (v < 10 ? v.toFixed(1) : String(Math.round(v))) + "%"; }
   function pct1(v) { return v.toFixed(1) + "%"; }
   function stepWord(s) { return s >= 3600 ? s / 3600 + (s === 3600 ? " hour" : " hours") : s / 60 + " min"; }
@@ -168,6 +178,38 @@
     if (i < bad.length) parts.push(" and " + (bad.length - i) + " more");
     if (tail) parts.push(tail);
     return { level: level, parts: parts };
+  }
+  // How many are in each state, and the fullest disk. Only the overview has it.
+  function renderSummary() {
+    summaryEl.textContent = "";
+    summaryEl.hidden = route.name != null || (!!data && !data.machines.length);
+    if (summaryEl.hidden || !data) return;
+    var live = data.machines.filter(function (m) { return m.state !== "revoked"; });
+    var count = { reporting: 0, late: 0, silent: 0, none: 0 };
+    live.forEach(function (m) { count[stateOf(m).cls]++; });
+    // when all report, the sentence has said so
+    if (count.reporting < live.length) {
+      var counts = el("span", { "class": "counts" });
+      [["reporting", "reporting"], ["late", "late"], ["silent", "silent"], ["none", "without a sample"]].forEach(function (x) {
+        if (!count[x[0]]) return;
+        var s = el("span", { "class": "state " + x[0] });
+        s.appendChild(el("i", { "class": "dot", "aria-hidden": "true" }));
+        s.appendChild(el("span", {}, count[x[0]] + " " + x[1]));
+        counts.appendChild(s);
+        counts.appendChild(el("span", { "class": "sr" }, ". "));
+      });
+      summaryEl.appendChild(counts);
+    }
+    var full = null, share = 0;
+    live.forEach(function (m) {
+      if (!m.last) return;
+      var v = m.last.disk_used / m.last.disk_total;
+      if (!full || v > share) { full = m; share = v; }
+    });
+    if (full) {
+      summaryEl.appendChild(el("span", { "class": "fullest", title: full.name }, "Fullest disk: " + shorten(full.name, window.innerWidth < 700 ? 16 : 28) + ", " +
+        pct(100 * share) + ", " + bytes(full.last.disk_total - full.last.disk_used) + " left" + (full.state === "silent" ? " when last heard" : "")));
+    }
   }
   // How long the charts may be older than the state: a full series every minute on 1h, then 10, 30.
   var FULL_EVERY = { "1h": 60000, "24h": 600000, "7d": 1800000, "90d": 1800000, all: 1800000 };
@@ -411,11 +453,11 @@
       s.appendChild(svg("path", { d: paths[layer] }));
       box.appendChild(s);
     });
-    // The marks under the CPU are only for what is missing: nothing at all, or a gap (isGap).
-    // Equal neighbours are one mark.
+    // Under the CPU, the reporting bar: reported, partly missing (isGap) or nothing; bare before
+    // the first sample. Equal neighbours are one piece.
     var rail = el("span", { "class": "bar rail" });
     var span = Math.max(1, d.to - d.from);
-    var kinds = m.segments.map(function (s, k) { return !isGap(s, segLen(m, d, k)) ? "" : s <= 0 ? "none" : "part"; });
+    var kinds = m.segments.map(function (s, k) { return s === null ? "" : s <= 0 ? "none" : isGap(s, segLen(m, d, k)) ? "part" : "ok"; });
     for (var i = 0, j; i < kinds.length; i = j) {
       for (j = i + 1; j < kinds.length && kinds[j] === kinds[i]; j++);
       if (!kinds[i]) continue;
@@ -427,16 +469,40 @@
     box.appendChild(rail);
     return box;
   }
-  function cell(cls, label, v, revoked) {
-    var lvl = v == null || revoked ? "" : level(v);
-    var c = el("span", { "class": "m " + cls + (lvl ? " " + lvl : "") });
-    c.appendChild(el("span", { "class": "sr" }, ", " + label + " "));
-    if (v == null) { c.appendChild(el("b", {}, "—")); return c; }
-    var plate = el("span", { "class": "plate" });
-    if (lvl) plate.appendChild(el("em", { "class": "flag" }, lvl === "crit" ? "critical" : "high"));
-    plate.appendChild(el("b", {}, pct(v)));
-    c.appendChild(plate);
+  // Filled to the value on a track to 100, with ticks at 80 and 90.
+  function levelBar(v) {
+    var bar = el("i", { "class": "lvl", "aria-hidden": "true" });
+    var fill = el("i", { "class": "fill" });
+    fill.style.width = (v == null ? 0 : clampPct(v)) + "%";
+    bar.appendChild(fill);
+    [80, 90].forEach(function (at) {
+      var t = el("i", { "class": "tk" });
+      t.style.left = at + "%";
+      bar.appendChild(t);
+    });
+    return bar;
+  }
+  function levelWord(lvl) { return lvl === "crit" ? "critical" : lvl === "warn" ? "high" : ""; }
+  function cell(mt, v, m) {
+    var lvl = v == null || m.state === "revoked" ? "" : level(v);
+    var c = el("span", { "class": "m " + mt.key + (lvl ? " " + lvl : "") });
+    c.appendChild(el("span", { "class": "sr" }, ", " + mt.label + " "));
+    var num = el("span", { "class": "num" });
+    if (lvl) num.appendChild(el("em", { "class": "lv" }, levelWord(lvl)));
+    num.appendChild(el("b", {}, v == null ? "—" : pct(v)));
+    c.appendChild(num);
+    c.appendChild(levelBar(v));
+    var l = m.last;
+    var of = !l ? "" : mt.key === "cpu" ? "of " + coresWord(l.cpu_cores) : usedOf(l[mt.key + "_used"], l[mt.key + "_total"]);
+    c.appendChild(el("span", { "class": "of" }, of));
     return c;
+  }
+  // CPU's peak, which the small picture hides, and the share reported beside the reporting bar
+  function extras(m) {
+    var x = el("span", { "class": "fx", "aria-hidden": "true" });
+    x.appendChild(el("span", { "class": "peak" }, m.stats ? "peak " + pct(m.stats.cpu.max) : ""));
+    x.appendChild(el("span", { "class": "got" }, m.share === null ? "no data" : m.share.toFixed(1) + "% reported"));
+    return x;
   }
   // what the strip shows, in words
   function facts(m, d) {
@@ -457,11 +523,14 @@
       name.appendChild(el("span", { "class": "t" }, c.slice(-6).join("")));
     } else name.textContent = m.name;
     who.appendChild(name);
-    a.appendChild(who);
-    a.appendChild(stateEl(m, d));
+    var id = el("span", { "class": "id" });
+    id.appendChild(who);
+    id.appendChild(stateEl(m, d));
+    a.appendChild(id);
     var vals = m.last ? values(m.last) : [null, null, null];
-    METRICS.forEach(function (mt, i) { a.appendChild(cell(mt.key, mt.label, vals[i], m.state === "revoked")); });
+    METRICS.forEach(function (mt, i) { a.appendChild(cell(mt, vals[i], m)); });
     a.appendChild(strip(m, d, marks));
+    a.appendChild(extras(m));
     a.appendChild(el("span", { "class": "sr" }, facts(m, d)));
     var li = el("li");
     li.appendChild(a);
@@ -476,6 +545,7 @@
     t.appendChild(el("span", { "class": "cap" }, loading ? "Loading " + rangeName(range) + "…" : "CPU, " + SPANS[d.range]));
     t.appendChild(el("span", { "class": "axis" }));
     a.appendChild(t);
+    a.appendChild(el("span", { "class": "fx" }));
     return a;
   }
   // as many labels as the strip has room for; none touches its neighbour, the end or the edge
@@ -522,26 +592,47 @@
     var head = headRow(d, loading);
     wrap.appendChild(head);
     var ax = head.querySelector(".axis");
-    var marks = tickMarks(d, ax.clientWidth ? Math.max(1, Math.min(5, Math.floor(ax.clientWidth / 72))) : 5);
+    var marks = tickMarks(d, ax.clientWidth ? Math.max(1, Math.min(5, Math.floor(ax.clientWidth / 60))) : 5);
     var list = el("ul", { "class": "rows" });
     inOrder(d.machines).forEach(function (m) { list.appendChild(row(m, d, marks)); });
     wrap.appendChild(list);
     fillAxis(ax, d, marks);
     var key = el("p", { "class": "key" });
     var oneSample = (d.to - d.from) / BUCKETS <= d.step;
-    key.appendChild(el("span", {}, "Dots are CPU" + (oneSample ? ", drawn only where the machine reported." : ".")));
-    key.appendChild(el("span", {}, "Sparse dots above the line are the highest value."));
-    [["part", gapWords(d)], ["none", "nothing reported"]].forEach(function (x) {
-      if (!x[1]) return;
+    function item(mark, words) {
       var s = el("span", { "class": "k" });
-      s.appendChild(el("i", { "class": "seg " + x[0], "aria-hidden": "true" }));
-      s.appendChild(document.createTextNode(x[1]));
+      if (mark) s.appendChild(mark);
+      s.appendChild(document.createTextNode(words));
       key.appendChild(s);
-    });
-    key.appendChild(el("span", {}, "Blank: before the first sample."));
-    key.appendChild(el("span", {}, "Grey numbers are the last ones received."));
-    key.appendChild(el("span", {}, "A framed number is 80% or more, a filled one 90% or more."));
+    }
+    function swatch(cls) { return el("i", { "class": "seg " + cls, "aria-hidden": "true" }); }
+    function barSwatch(cls, v) {
+      var s = el("span", { "class": "m cpu " + cls, "aria-hidden": "true" });
+      s.appendChild(levelBar(v));
+      return s;
+    }
+    item(barSwatch("", 50), "used, with ticks at 80% and 90%");
+    item(barSwatch("warn", 85), "80% or more");
+    item(barSwatch("crit", 95), "90% or more");
+    item(swatch("ok"), "reported");
+    if (gapWords(d)) item(swatch("part"), gapWords(d));
+    item(swatch("none"), "nothing reported");
+    item(null, "Blank: before the first sample.");
+    if (oneSample) item(null, "CPU is drawn only where the machine reported.");
+    item(null, "Sparse dots above the line are the highest value.");
+    item(null, "Grey numbers are the last ones received.");
     wrap.appendChild(key);
+  }
+  // What the segments prove: the run of fully reported segments up to now. The share has three
+  // decimals, so a segment of 2000 minutes or more could hide one.
+  function unbroken(m, d) {
+    if (m.state !== "reporting" || d.seg * 0.0005 >= 60) return null;
+    var i = m.segments.length;
+    while (i > 0 && m.segments[i - 1] === 1) i--;
+    if (i === m.segments.length) return null;
+    if (i === 0) return "Every minute reported in the " + SPANS[d.range] + ".";
+    if (m.segments[i - 1] === null) return "Every minute reported since the first sample.";
+    return "Every minute reported since " + since(d.from + i * d.seg) + ".";
   }
 
   // ---------- machine view ----------
@@ -553,7 +644,7 @@
   function chart(m, d, mt, w, bottom, cursors) {
     var key = mt.col, averaged = d.averaged;
     var L = 36, R = 10, T = 8, B = bottom ? 20 : 4, H = 118 + B;
-    var box = el("div", { "class": "chart" });
+    var box = el("div", { "class": "chart " + mt.key });
     var head = el("div", { "class": "t" });
     head.appendChild(el("h3", {}, mt.label + " %"));
     var st = m.stats && m.stats[mt.key];
@@ -562,7 +653,11 @@
       var txt = "Average " + pct1(st.avg) + (st.avg_bytes != null ? " (" + bytes(st.avg_bytes) + ")" : "") +
         " · Peak " + pct1(st.max) + (st.max_bytes != null ? " (" + bytes(st.max_bytes) + ")" : "");
       var total = last && mt.key === "mem" ? last.mem_total : last && mt.key === "disk" ? last.disk_total : 0;
-      head.appendChild(el("span", {}, txt + (total ? " · of " + bytes(total) : "")));
+      if (total) {
+        var free = total - last[mt.key + "_used"];
+        txt += " · " + bytes(free) + " free of " + bytes(total) + " at last sample";
+      } else if (last && mt.key === "cpu") txt += " · " + coresWord(last.cpu_cores);
+      head.appendChild(el("span", {}, txt));
     } else head.appendChild(el("span", {}, "no samples in this range"));
     box.appendChild(head);
 
@@ -645,6 +740,8 @@
     rp.appendChild(rh);
     rp.appendChild(repBar(m, d));
     rp.appendChild(shareEl(m));
+    // always there, so a change of state moves nothing
+    rp.appendChild(el("p", { "class": "run" }, loading ? "" : unbroken(m, d) || ""));
     var lg = el("div", { "class": "legend" });
     [["full", "every minute reported"], ["minor", gapWords(d) && "a few minutes missing"], ["part", gapWords(d)], ["none", "nothing reported"], ["null", "before the first sample"]].forEach(function (x) {
       if (!x[1]) return;
@@ -695,14 +792,13 @@
       METRICS.forEach(function (mt) {
         var shown = p && !gapHit;
         var lvl = shown && m.state !== "revoked" ? level(p[mt.col]) : "";
-        var word = lvl === "crit" ? "critical" : lvl === "warn" ? "high" : "";
-        var v = el("span", { "class": "rv" + (lvl ? " " + lvl : "") });
+        var word = levelWord(lvl);
+        var v = el("span", { "class": "rv " + mt.key + (lvl ? " " + lvl : "") });
         var k = el("span", { "class": "k" }, mt.label + " ");
         if (word) k.appendChild(el("em", { "class": "lv" }, word));
         v.appendChild(k);
-        var plate = el("span", { "class": "plate" });
-        plate.appendChild(el("b", {}, shown ? pct(p[mt.col]) : "—"));
-        v.appendChild(plate);
+        v.appendChild(el("b", {}, shown ? pct(p[mt.col]) : "—"));
+        v.appendChild(levelBar(shown ? p[mt.col] : null));
         said.push(mt.label + " " + (shown ? pct(p[mt.col]) : "no sample") + (word ? " " + word : ""));
         if (d.averaged) v.appendChild(el("span", { "class": "mm" }, p && !gapHit ? " " + pct(p[4 + 2 * (mt.col - 1)]) + " to " + pct(p[5 + 2 * (mt.col - 1)]) : " —"));
         readout.appendChild(v);
@@ -748,6 +844,7 @@
     hideTip();
     renderRanges();
     renderSentence();
+    renderSummary();
     main.textContent = "";
     // on a range change the old picture stays, dimmed, until the new one is here
     var loading = !!data && data.range !== range && failure == null;

@@ -11,13 +11,15 @@
 :root {
   color-scheme: light dark;
   --paper: #f3f3ef; --ink: #16161a; --muted: #53535c; --line: #c9c9c2; --wash: #ececE7;
-  --accent: #1438c4; --amber: #9a5b00; --red: #c01a1a;
+  --accent: #1438c4; --amber: #9a5b00; --red: #c01a1a; --green: #17783a;
+  --cpu: #2a7fe6; --mem: #5a1786; --disk: #0a766b;
   --pix: "Departure", ui-monospace, Menlo, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --paper: #111114; --ink: #e9e9e2; --muted: #a9a9b0; --line: #38383f; --wash: #1b1b20;
-    --accent: #93adff; --amber: #fbbf24; --red: #ff7b7b;
+    --accent: #93adff; --amber: #fbbf24; --red: #ff7b7b; --green: #4ade80;
+    --cpu: #3f8cf0; --mem: #dcc2ff; --disk: #2dd4bf;
   }
 }
 * { box-sizing: border-box; }
@@ -25,6 +27,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
 a { color: inherit; }
 h1, h2, h3, p { margin: 0; }
+.cpu { --c: var(--cpu); } .mem { --c: var(--mem); } .disk { --c: var(--disk); }
 h1, h2, .who, .m b, .rv b { font-family: var(--pix); font-weight: 400; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -51,17 +54,24 @@ h1 a { display: inline-flex; align-items: center; min-height: 44px; min-width: 4
 #sentence.stale { font-size: 22px; line-height: 28px; }
 #sentence .note { font: 14px/20px system-ui, -apple-system, "Segoe UI", sans-serif; font-weight: 600; color: var(--ink); margin: 0 0 4px; }
 
-/* state: a shape and a word; only late and silent have colour */
-.state { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; font-size: 16px; }
-.state > span { overflow: hidden; text-overflow: ellipsis; }
-.dot { width: 10px; height: 10px; flex: none; background: var(--ink); }
+/* state: a shape and a word, one shape a state */
+.state { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 16px; line-height: 20px; }
+.dot { width: 14px; height: 14px; flex: none; background: var(--green); }
 .state.late { color: var(--amber); font-weight: 600; }
-.state.late .dot { background: linear-gradient(90deg, var(--amber) 50%, transparent 50%); border: 2px solid var(--amber); }
+.state.late .dot { background: var(--amber); width: 16px; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .state.silent { color: var(--red); font-weight: 600; }
 .state.silent .dot { background: var(--red); transform: rotate(45deg) scale(.9); }
 .state.revoked, .state.none { color: var(--muted); }
 .state.revoked .dot { background: transparent; border: 2px dashed var(--muted); }
-.state.none .dot { background: transparent; border: 2px solid var(--muted); }
+.state.none .dot { background: transparent; border: 2px solid var(--muted); border-radius: 50%; }
+
+/* counts and the fullest disk, in a fixed room */
+#summary { display: flex; align-items: center; align-content: center; gap: 2px 24px; height: 28px; overflow: hidden; margin: 0 0 8px; font-size: 16px; line-height: 20px; }
+#summary[hidden] { display: none; }
+@media (max-width: 699px) { #summary { flex-wrap: wrap; } }
+#summary .counts { display: flex; flex-wrap: wrap; flex: none; gap: 2px 16px; }
+#summary .state.reporting { color: var(--ink); }
+#summary .fullest { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* overview: a timetable */
 .rows { list-style: none; margin: 0; padding: 0; border-bottom: 2px solid var(--ink); }
@@ -72,43 +82,63 @@ h1 a { display: inline-flex; align-items: center; min-height: 44px; min-width: 4
 a.row:active { background: var(--wash); }
 @media (hover: hover) and (pointer: fine) { a.row:hover { background: var(--wash); } }
 .who { grid-area: who; min-width: 0; font-size: 22px; line-height: 28px; }
-.name { display: flex; min-width: 0; white-space: pre; }
+.name { display: flex; min-width: 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .name .h { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .name .t { flex: none; }
 .row.late .who { color: var(--amber); }
 .row.silent .who { color: var(--red); }
 .row.revoked .who { color: var(--muted); }
-.row > .state { grid-area: state; }
-.m { display: flex; justify-content: flex-end; min-width: 0; white-space: nowrap; }
-.m.cpu { grid-area: cpu; } .m.mem { grid-area: mem; } .m.disk { grid-area: disk; }
-.plate { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px; border: 2px solid transparent; }
+.id { display: contents; }
+.row .state { grid-area: state; }
+.m { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; white-space: nowrap; }
+.row > .m.cpu { grid-area: cpu; } .row > .m.mem { grid-area: mem; } .row > .m.disk { grid-area: disk; }
+.num { display: flex; align-items: baseline; gap: 4px; height: 26px; }
 .m b { font-size: 22px; line-height: 26px; }
-.flag { font-style: normal; font-size: 13px; font-weight: 600; }
-.warn .plate { border-color: var(--amber); color: var(--amber); }
-.crit .plate { border-color: var(--red); background: var(--red); color: var(--paper); }
+.of { font-size: 13px; line-height: 17px; height: 17px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lv { font-style: normal; font-size: 13px; font-weight: 600; }
+.warn .lv { color: var(--amber); }
+.crit .lv { color: var(--red); }
 /* last known values of a machine that is no longer heard */
-.row.silent .m:not(.warn, .crit), .row.revoked .m { color: var(--muted); }
-.row.revoked .plate { color: var(--muted); }
-.loading a.row .strip, .loading .panel .bar, .loading .charts { opacity: .35; }
+.row.silent .m, .row.revoked .m { --c: var(--muted); }
+.row.silent .m b, .row.revoked .m b { color: var(--muted); }
+
+/* level bar: dots to the value, stripes from 80, solid from 90 */
+.lvl { display: block; position: relative; align-self: stretch; height: 10px; margin: 1px 0; border-bottom: 1px solid var(--muted); }
+.lvl .fill { position: absolute; left: 0; top: 0; height: 8px; border-right: 2px solid var(--c);
+  background: conic-gradient(var(--c) 25%, #0000 0 50%, var(--c) 0 75%, #0000 0) 0 0 / 4px 4px; }
+.lvl .fill[style*="width: 0%"] { border: 0; }
+.warn .lvl .fill { border-color: var(--amber); background: repeating-linear-gradient(90deg, var(--amber) 0 2px, #0000 2px 4px); }
+.crit .lvl .fill { border-color: var(--red); background: var(--red); }
+.lvl .tk { position: absolute; top: -1px; bottom: -3px; width: 1px; background: var(--muted); }
+
+.loading a.row .strip, .loading a.row .fx, .loading .panel .bar, .loading .charts { opacity: .35; }
 .row > .strip { grid-area: strip; position: relative; align-self: stretch; min-width: 0; }
-.spark { position: absolute; left: 0; top: 8px; width: 100%; height: calc(100% - 16px); overflow: visible; }
-.spark path { stroke: none; fill: var(--ink); }
+.spark { position: absolute; left: 0; top: 8px; width: 100%; height: calc(100% - 24px); overflow: visible; }
+.spark path { stroke: none; fill: var(--cpu); }
 .spark .tick { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.spark.hi path { fill: var(--muted); }
 /* ordered dots, 2px, in screen pixels however the strip is stretched */
 .spark.hi path { -webkit-mask: conic-gradient(#000 25%, #0000 0) 0 0 / 4px 4px; mask: conic-gradient(#000 25%, #0000 0) 0 0 / 4px 4px; }
 .spark.area { -webkit-mask: conic-gradient(#000 25%, #0000 0 50%, #000 0 75%, #0000 0) 0 0 / 4px 4px; mask: conic-gradient(#000 25%, #0000 0 50%, #000 0 75%, #0000 0) 0 0 / 4px 4px; }
-.spark.edge path { fill: none; stroke: var(--ink); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.spark.edge path { fill: none; stroke: var(--cpu); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .row.revoked .strip { opacity: .5; }
-.rail { position: absolute; left: 0; right: 0; bottom: 4px; height: 6px; }
+.rail { position: absolute; left: 0; right: 0; bottom: 6px; height: 8px; }
 .rail .seg { position: absolute; bottom: 0; min-width: 4px; }
-.rail .seg.part, .key .seg.part { height: 6px; background: conic-gradient(var(--ink) 25%, #0000 0 50%, var(--ink) 0 75%, #0000 0) 0 0 / 4px 4px; }
-.rail .seg.none, .key .seg.none { height: 6px; background: var(--red); }
+/* reporting: told by height and texture as well as colour */
+.rail .seg.ok, .key .seg.ok { height: 4px; background: var(--green); }
+.rail .seg.part, .key .seg.part { height: 6px; min-width: 6px; background: conic-gradient(var(--amber) 25%, #0000 0 50%, var(--amber) 0 75%, #0000 0) 0 0 / 4px 4px; }
+.rail .seg.none, .key .seg.none { height: 8px; background: var(--red); }
+.row > .fx { grid-area: fx; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; align-self: stretch;
+  padding: 8px 0 2px; font-size: 13px; line-height: 16px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.row > .fx .got { color: var(--ink); }
 
 .row.head { height: 48px; align-items: end; padding-bottom: 6px; border-bottom: 2px solid var(--ink); color: var(--muted); font-size: 13px; font-weight: 600; }
 .row.head .who { font: 600 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .row.head .state { font-size: 13px; }
-.row.head .m { padding-right: 6px; }
+.row.head .m { flex-direction: row; justify-content: flex-end; align-items: center; gap: 6px; color: var(--ink); }
+.row.head .m::before, .rv .k::before, .t h3::before { content: ""; display: inline-block; width: 10px; height: 10px; background: var(--c); }
+.t h3::before, .rv .k::before { margin-right: 6px; }
+.panel .t h3::before { display: none; }
+.row.head .strip .cap { color: var(--ink); }
 .row.head .strip { display: flex; flex-direction: column; justify-content: flex-end; align-self: end; }
 .axis { position: relative; display: block; height: 18px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .axis .at { position: absolute; top: 0; padding-left: 4px; border-left: 1px solid var(--muted); line-height: 18px; white-space: nowrap; }
@@ -117,6 +147,7 @@ a.row:active { background: var(--wash); }
 .key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 12px; color: var(--muted); font-size: 13px; }
 .key .k { display: inline-flex; align-items: center; gap: 6px; }
 .key .seg { width: 16px; display: inline-block; }
+.key .m { display: inline-block; width: 40px; }
 
 .empty { padding: 32px 0; border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); }
 .empty code { display: inline-block; max-width: 100%; margin: 12px 0; padding: 10px 14px; border: 2px solid var(--ink); font: 16.5px/1.4 var(--pix); overflow-wrap: anywhere; }
@@ -134,14 +165,15 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
 .t h3 { font-size: 14px; color: var(--ink); }
 .bar:not(.rail) { display: flex; gap: 2px; height: 44px; align-items: flex-end; margin-top: 8px; }
 .bar:not(.rail) .seg { flex: 1 1 0; min-width: 0; }
-.bar:not(.rail) .seg.full, .legend .seg.full { height: 100%; background: var(--ink); }
-.bar:not(.rail) .seg.part, .legend .seg.part { height: 100%; background: conic-gradient(var(--ink) 25%, #0000 0 50%, var(--ink) 0 75%, #0000 0) 0 0 / 4px 4px; }
-.bar:not(.rail) .seg.minor, .legend .seg.minor { height: 100%; background: linear-gradient(var(--ink), var(--ink)) bottom / 100% 70% no-repeat, conic-gradient(var(--ink) 25%, #0000 0) 0 0 / 4px 4px; }
-.bar:not(.rail) .seg.none, .legend .seg.none { height: 100%; background: var(--red); }
+.bar:not(.rail) .seg.full, .legend .seg.full { height: 100%; background: var(--green); }
+.bar:not(.rail) .seg.part, .legend .seg.part { height: 100%; background: conic-gradient(var(--amber) 25%, #0000 0 50%, var(--amber) 0 75%, #0000 0) 0 0 / 4px 4px; }
+.bar:not(.rail) .seg.minor, .legend .seg.minor { height: 100%; background: linear-gradient(var(--green), var(--green)) bottom / 100% 70% no-repeat, conic-gradient(var(--green) 25%, #0000 0) 0 0 / 4px 4px; }
+.bar:not(.rail) .seg.none, .legend .seg.none { height: 100%; background: repeating-linear-gradient(135deg, var(--red) 0 4px, #0000 4px 6px); }
 .bar:not(.rail) .seg.null, .legend .seg.null { height: 100%; box-shadow: inset 0 0 0 1px var(--line); }
 .bar .seg.on { outline: 3px solid var(--accent); outline-offset: 1px; position: relative; z-index: 1; }
 .share { margin-top: 6px; font-size: 13px; color: var(--muted); }
 .share b { font: 16.5px var(--pix); color: var(--ink); }
+.run { margin-top: 4px; font-size: 13px; line-height: 18px; min-height: 18px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); margin: 4px 0 6px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend .seg { width: 12px; height: 12px; display: inline-block; }
@@ -152,19 +184,16 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
 .rv { display: flex; flex-direction: column; min-width: 0; }
 .rv .k, .rv .mm { font-size: 13px; color: var(--muted); }
 .rv b { font-size: 22px; line-height: 26px; }
-.rv .plate { align-self: flex-start; margin-left: -6px; }
-.lv { font-style: normal; font-weight: 600; }
-.rv.warn .lv { color: var(--amber); }
-.rv.crit .lv { color: var(--red); }
+.rv .lvl { align-self: flex-start; width: min(100%, 120px); }
 .charts { outline-offset: 4px; }
 .chart svg { display: block; max-width: 100%; touch-action: pan-y; margin-top: 4px; }
 .chart svg text { fill: var(--muted); font-size: 13px; font-family: inherit; }
 .chart .g { stroke: var(--line); stroke-width: 1; }
 .chart .cursor { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 4 4; }
-.chart .line { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
-.chart pattern rect { fill: var(--ink); }
+.chart .line { fill: none; stroke: var(--c); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.chart pattern rect { fill: var(--c); }
 .chart .under, .chart .band { stroke: none; }
-.chart .under { opacity: .4; }
+.chart .under { opacity: .55; }
 .chart .noline { text-anchor: middle; }
 .note { color: var(--muted); font-size: 13px; margin-top: 8px; }
 
@@ -172,15 +201,32 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
   #sentence { font-size: 22px; line-height: 30px; }
   #sentence.stale { font-size: 16.5px; line-height: 22px; }
 }
-@media (max-width: 1039px) {
+@media (max-width: 1179px) {
   .wide { display: none; }
-  .row { grid-template-columns: 224px repeat(3, 76px) minmax(0, 1fr); grid-template-areas: "who cpu mem disk strip" "state cpu mem disk strip";
-    grid-template-rows: 28px 20px; align-content: center; }
-  .row > .strip { height: 64px; }
+  .row { grid-template-columns: 180px repeat(3, 112px) minmax(0, 1fr) 100px; grid-template-areas: "who cpu mem disk strip fx" "state cpu mem disk strip fx";
+    grid-template-rows: 30px 40px; }
+  .row .who { align-self: end; }
+  .row .state { align-self: start; padding-top: 2px; }
+  .row > .strip { height: 76px; }
   .row.head { grid-template-rows: auto; align-content: end; }
   .row.head .state { display: none; }
+  .row.head .who { align-self: end; }
   .row.head .strip { height: auto; }
-  .flag { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 899px) {
+  .row { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-areas: "id id id" "cpu mem disk" "strip strip fx";
+    grid-template-rows: 30px 54px 34px; column-gap: 8px; align-content: center; height: 128px; }
+  .id { grid-area: id; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+  .row .who { flex: 1 1 0; align-self: center; }
+  .row .state { flex: 0 1 auto; align-self: center; padding: 0; }
+  .row > .m { align-items: flex-start; }
+  .row > .strip { height: 34px; }
+  .spark { top: 2px; height: calc(100% - 12px); }
+  .rail { bottom: 2px; }
+  .row > .fx { padding: 0; justify-content: flex-end; }
+  .row.head { grid-template-areas: "cpu mem disk" "strip strip fx"; grid-template-rows: 20px 38px; height: 66px; padding-bottom: 4px; }
+  .row.head .who { display: none; }
+  .row.head .m { justify-content: flex-start; }
 }
 @media (max-width: 699px) {
   header, main, footer { padding-left: 12px; padding-right: 12px; }
@@ -191,27 +237,26 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
   #sentence { font-size: 22px; line-height: 28px; height: 120px; }
   #sentence.stale { font-size: 16.5px; line-height: 20px; }
   #sentence .note { font-size: 13px; line-height: 17px; margin-bottom: 2px; }
-  .row { grid-template-columns: minmax(0, 1fr) repeat(3, 62px); grid-template-areas: "who cpu mem disk" "state state state state" "strip strip strip strip";
-    grid-template-rows: 26px 20px 40px; column-gap: 4px; height: 92px; }
+  #summary { height: 66px; }
+  #summary .counts { flex: 0 1 auto; }
+  #summary .fullest { flex-basis: 100%; }
+  .row { column-gap: 4px; }
   .who { font-size: 16.5px; line-height: 24px; }
   .state { gap: 6px; }
-  .plate { padding: 0 2px; }
   .m b { font-size: 16.5px; }
-  .row > .strip { height: 40px; align-self: stretch; }
-  .spark { top: 2px; height: calc(100% - 8px); }
-  .rail { bottom: 0; }
-  .row.head { grid-template-areas: "who cpu mem disk" "strip strip strip strip"; grid-template-rows: 20px 38px; height: 66px; padding-bottom: 4px; }
-  .row.head .m { padding-right: 4px; }
   .mh h2 { font-size: 22px; line-height: 28px; }
   .readout { grid-template-columns: repeat(3, minmax(0, 1fr)); min-height: 92px; }
   .rt { grid-column: 1 / -1; }
   .rv .mm { min-height: 18px; }
-  .rv .plate { margin-left: -4px; }
   .bar:not(.rail) { gap: 1px; }
 }
 @media (max-width: 359px) {
-  .row { grid-template-columns: minmax(0, 1fr) repeat(3, 56px); }
   .ranges button { font-size: 13px; flex: 1 1 auto; white-space: nowrap; }
+  /* memory and disk have the longest words; a long state takes two lines */
+  header, main, footer { padding-left: 8px; padding-right: 8px; }
+  .num { gap: 2px; }
+  .row { grid-template-columns: 92px repeat(2, minmax(0, 1fr)); grid-template-rows: 40px 54px 34px; height: 138px; column-gap: 4px; }
+  .row .state { max-width: 60%; white-space: normal; }
 }
 </style>
 </head>
@@ -223,6 +268,7 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
     <div class="ranges" id="ranges" role="group" aria-label="Time range"></div>
   </div>
   <p id="sentence" role="status" aria-live="polite"><span class="txt">Loading…</span></p>
+  <p id="summary"></p>
 </header>
 <main id="main"></main>
 <footer id="foot"></footer>
@@ -458,6 +504,7 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
   var main = document.getElementById("main");
   var sentenceEl = document.getElementById("sentence");
   var footEl = document.getElementById("foot");
+  var summaryEl = document.getElementById("summary");
   var tipEl = document.getElementById("tip");
   // what the arrow keys read, for a screen reader; pointer moves are not announced
   var liveEl = el("div", { "class": "sr", "aria-live": "polite" });
@@ -593,6 +640,38 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
     if (i < bad.length) parts.push(" and " + (bad.length - i) + " more");
     if (tail) parts.push(tail);
     return { level: level, parts: parts };
+  }
+  // How many are in each state, and the fullest disk. Only the overview has it.
+  function renderSummary() {
+    summaryEl.textContent = "";
+    summaryEl.hidden = route.name != null || (!!data && !data.machines.length);
+    if (summaryEl.hidden || !data) return;
+    var live = data.machines.filter(function (m) { return m.state !== "revoked"; });
+    var count = { reporting: 0, late: 0, silent: 0, none: 0 };
+    live.forEach(function (m) { count[stateOf(m).cls]++; });
+    // when all report, the sentence has said so
+    if (count.reporting < live.length) {
+      var counts = el("span", { "class": "counts" });
+      [["reporting", "reporting"], ["late", "late"], ["silent", "silent"], ["none", "without a sample"]].forEach(function (x) {
+        if (!count[x[0]]) return;
+        var s = el("span", { "class": "state " + x[0] });
+        s.appendChild(el("i", { "class": "dot", "aria-hidden": "true" }));
+        s.appendChild(el("span", {}, count[x[0]] + " " + x[1]));
+        counts.appendChild(s);
+        counts.appendChild(el("span", { "class": "sr" }, ". "));
+      });
+      summaryEl.appendChild(counts);
+    }
+    var full = null, share = 0;
+    live.forEach(function (m) {
+      if (!m.last) return;
+      var v = m.last.disk_used / m.last.disk_total;
+      if (!full || v > share) { full = m; share = v; }
+    });
+    if (full) {
+      summaryEl.appendChild(el("span", { "class": "fullest", title: full.name }, "Fullest disk: " + shorten(full.name, window.innerWidth < 700 ? 16 : 28) + ", " +
+        pct(100 * share) + ", " + bytes(full.last.disk_total - full.last.disk_used) + " left" + (full.state === "silent" ? " when last heard" : "")));
+    }
   }
   // How long the charts may be older than the state: a full series every minute on 1h, then 10, 30.
   var FULL_EVERY = { "1h": 60000, "24h": 600000, "7d": 1800000, "90d": 1800000, all: 1800000 };
@@ -836,11 +915,11 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
       s.appendChild(svg("path", { d: paths[layer] }));
       box.appendChild(s);
     });
-    // The marks under the CPU are only for what is missing: nothing at all, or a gap (isGap).
-    // Equal neighbours are one mark.
+    // Under the CPU, the reporting bar: reported, partly missing (isGap) or nothing; bare before
+    // the first sample. Equal neighbours are one piece.
     var rail = el("span", { "class": "bar rail" });
     var span = Math.max(1, d.to - d.from);
-    var kinds = m.segments.map(function (s, k) { return !isGap(s, segLen(m, d, k)) ? "" : s <= 0 ? "none" : "part"; });
+    var kinds = m.segments.map(function (s, k) { return s === null ? "" : s <= 0 ? "none" : isGap(s, segLen(m, d, k)) ? "part" : "ok"; });
     for (var i = 0, j; i < kinds.length; i = j) {
       for (j = i + 1; j < kinds.length && kinds[j] === kinds[i]; j++);
       if (!kinds[i]) continue;
@@ -852,16 +931,40 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
     box.appendChild(rail);
     return box;
   }
-  function cell(cls, label, v, revoked) {
-    var lvl = v == null || revoked ? "" : level(v);
-    var c = el("span", { "class": "m " + cls + (lvl ? " " + lvl : "") });
-    c.appendChild(el("span", { "class": "sr" }, ", " + label + " "));
-    if (v == null) { c.appendChild(el("b", {}, "—")); return c; }
-    var plate = el("span", { "class": "plate" });
-    if (lvl) plate.appendChild(el("em", { "class": "flag" }, lvl === "crit" ? "critical" : "high"));
-    plate.appendChild(el("b", {}, pct(v)));
-    c.appendChild(plate);
+  // Filled to the value on a track to 100, with ticks at 80 and 90.
+  function levelBar(v) {
+    var bar = el("i", { "class": "lvl", "aria-hidden": "true" });
+    var fill = el("i", { "class": "fill" });
+    fill.style.width = (v == null ? 0 : clampPct(v)) + "%";
+    bar.appendChild(fill);
+    [80, 90].forEach(function (at) {
+      var t = el("i", { "class": "tk" });
+      t.style.left = at + "%";
+      bar.appendChild(t);
+    });
+    return bar;
+  }
+  function levelWord(lvl) { return lvl === "crit" ? "critical" : lvl === "warn" ? "high" : ""; }
+  function cell(mt, v, m) {
+    var lvl = v == null || m.state === "revoked" ? "" : level(v);
+    var c = el("span", { "class": "m " + mt.key + (lvl ? " " + lvl : "") });
+    c.appendChild(el("span", { "class": "sr" }, ", " + mt.label + " "));
+    var num = el("span", { "class": "num" });
+    if (lvl) num.appendChild(el("em", { "class": "lv" }, levelWord(lvl)));
+    num.appendChild(el("b", {}, v == null ? "—" : pct(v)));
+    c.appendChild(num);
+    c.appendChild(levelBar(v));
+    var l = m.last;
+    var of = !l ? "" : mt.key === "cpu" ? "of " + coresWord(l.cpu_cores) : usedOf(l[mt.key + "_used"], l[mt.key + "_total"]);
+    c.appendChild(el("span", { "class": "of" }, of));
     return c;
+  }
+  // CPU's peak, which the small picture hides, and the share reported beside the reporting bar
+  function extras(m) {
+    var x = el("span", { "class": "fx", "aria-hidden": "true" });
+    x.appendChild(el("span", { "class": "peak" }, m.stats ? "peak " + pct(m.stats.cpu.max) : ""));
+    x.appendChild(el("span", { "class": "got" }, m.share === null ? "no data" : m.share.toFixed(1) + "% reported"));
+    return x;
   }
   // what the strip shows, in words
   function facts(m, d) {
@@ -882,11 +985,14 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
       name.appendChild(el("span", { "class": "t" }, c.slice(-6).join("")));
     } else name.textContent = m.name;
     who.appendChild(name);
-    a.appendChild(who);
-    a.appendChild(stateEl(m, d));
+    var id = el("span", { "class": "id" });
+    id.appendChild(who);
+    id.appendChild(stateEl(m, d));
+    a.appendChild(id);
     var vals = m.last ? values(m.last) : [null, null, null];
-    METRICS.forEach(function (mt, i) { a.appendChild(cell(mt.key, mt.label, vals[i], m.state === "revoked")); });
+    METRICS.forEach(function (mt, i) { a.appendChild(cell(mt, vals[i], m)); });
     a.appendChild(strip(m, d, marks));
+    a.appendChild(extras(m));
     a.appendChild(el("span", { "class": "sr" }, facts(m, d)));
     var li = el("li");
     li.appendChild(a);
@@ -901,6 +1007,7 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
     t.appendChild(el("span", { "class": "cap" }, loading ? "Loading " + rangeName(range) + "…" : "CPU, " + SPANS[d.range]));
     t.appendChild(el("span", { "class": "axis" }));
     a.appendChild(t);
+    a.appendChild(el("span", { "class": "fx" }));
     return a;
   }
   // as many labels as the strip has room for; none touches its neighbour, the end or the edge
@@ -947,26 +1054,34 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
     var head = headRow(d, loading);
     wrap.appendChild(head);
     var ax = head.querySelector(".axis");
-    var marks = tickMarks(d, ax.clientWidth ? Math.max(1, Math.min(5, Math.floor(ax.clientWidth / 72))) : 5);
+    var marks = tickMarks(d, ax.clientWidth ? Math.max(1, Math.min(5, Math.floor(ax.clientWidth / 60))) : 5);
     var list = el("ul", { "class": "rows" });
     inOrder(d.machines).forEach(function (m) { list.appendChild(row(m, d, marks)); });
     wrap.appendChild(list);
     fillAxis(ax, d, marks);
     var key = el("p", { "class": "key" });
     var oneSample = (d.to - d.from) / BUCKETS <= d.step;
-    key.appendChild(el("span", {}, "Dots are CPU" + (oneSample ? ", drawn only where the machine reported." : ".")));
-    key.appendChild(el("span", {}, "Sparse dots above the line are the highest value."));
-    [["part", gapWords(d)], ["none", "nothing reported"]].forEach(function (x) {
-      if (!x[1]) return;
+    function item(mark, words) {
       var s = el("span", { "class": "k" });
-      s.appendChild(el("i", { "class": "seg " + x[0], "aria-hidden": "true" }));
-      s.appendChild(document.createTextNode(x[1]));
+      if (mark) s.appendChild(mark);
+      s.appendChild(document.createTextNode(words));
       key.appendChild(s);
     });
     key.appendChild(el("span", {}, "Blank: before the first sample."));
     key.appendChild(el("span", {}, "Grey numbers are the last ones received."));
     key.appendChild(el("span", {}, "A framed number is 80% or more, a filled one 90% or more."));
     wrap.appendChild(key);
+  }
+  // What the segments prove: the run of fully reported segments up to now. The share has three
+  // decimals, so a segment of 2000 minutes or more could hide one.
+  function unbroken(m, d) {
+    if (m.state !== "reporting" || d.seg * 0.0005 >= 60) return null;
+    var i = m.segments.length;
+    while (i > 0 && m.segments[i - 1] === 1) i--;
+    if (i === m.segments.length) return null;
+    if (i === 0) return "Every minute reported in the " + SPANS[d.range] + ".";
+    if (m.segments[i - 1] === null) return "Every minute reported since the first sample.";
+    return "Every minute reported since " + since(d.from + i * d.seg) + ".";
   }
 
   // ---------- machine view ----------
@@ -978,7 +1093,7 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
   function chart(m, d, mt, w, bottom, cursors) {
     var key = mt.col, averaged = d.averaged;
     var L = 36, R = 10, T = 8, B = bottom ? 20 : 4, H = 118 + B;
-    var box = el("div", { "class": "chart" });
+    var box = el("div", { "class": "chart " + mt.key });
     var head = el("div", { "class": "t" });
     head.appendChild(el("h3", {}, mt.label + " %"));
     var st = m.stats && m.stats[mt.key];
@@ -987,7 +1102,11 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
       var txt = "Average " + pct1(st.avg) + (st.avg_bytes != null ? " (" + bytes(st.avg_bytes) + ")" : "") +
         " · Peak " + pct1(st.max) + (st.max_bytes != null ? " (" + bytes(st.max_bytes) + ")" : "");
       var total = last && mt.key === "mem" ? last.mem_total : last && mt.key === "disk" ? last.disk_total : 0;
-      head.appendChild(el("span", {}, txt + (total ? " · of " + bytes(total) : "")));
+      if (total) {
+        var free = total - last[mt.key + "_used"];
+        txt += " · " + bytes(free) + " free of " + bytes(total) + " at last sample";
+      } else if (last && mt.key === "cpu") txt += " · " + coresWord(last.cpu_cores);
+      head.appendChild(el("span", {}, txt));
     } else head.appendChild(el("span", {}, "no samples in this range"));
     box.appendChild(head);
 
@@ -1070,6 +1189,8 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
     rp.appendChild(rh);
     rp.appendChild(repBar(m, d));
     rp.appendChild(shareEl(m));
+    // always there, so a change of state moves nothing
+    rp.appendChild(el("p", { "class": "run" }, loading ? "" : unbroken(m, d) || ""));
     var lg = el("div", { "class": "legend" });
     [["full", "every minute reported"], ["minor", gapWords(d) && "a few minutes missing"], ["part", gapWords(d)], ["none", "nothing reported"], ["null", "before the first sample"]].forEach(function (x) {
       if (!x[1]) return;
@@ -1120,14 +1241,13 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
       METRICS.forEach(function (mt) {
         var shown = p && !gapHit;
         var lvl = shown && m.state !== "revoked" ? level(p[mt.col]) : "";
-        var word = lvl === "crit" ? "critical" : lvl === "warn" ? "high" : "";
-        var v = el("span", { "class": "rv" + (lvl ? " " + lvl : "") });
+        var word = levelWord(lvl);
+        var v = el("span", { "class": "rv " + mt.key + (lvl ? " " + lvl : "") });
         var k = el("span", { "class": "k" }, mt.label + " ");
         if (word) k.appendChild(el("em", { "class": "lv" }, word));
         v.appendChild(k);
-        var plate = el("span", { "class": "plate" });
-        plate.appendChild(el("b", {}, shown ? pct(p[mt.col]) : "—"));
-        v.appendChild(plate);
+        v.appendChild(el("b", {}, shown ? pct(p[mt.col]) : "—"));
+        v.appendChild(levelBar(shown ? p[mt.col] : null));
         said.push(mt.label + " " + (shown ? pct(p[mt.col]) : "no sample") + (word ? " " + word : ""));
         if (d.averaged) v.appendChild(el("span", { "class": "mm" }, p && !gapHit ? " " + pct(p[4 + 2 * (mt.col - 1)]) + " to " + pct(p[5 + 2 * (mt.col - 1)]) : " —"));
         readout.appendChild(v);
@@ -1173,6 +1293,7 @@ footer { color: var(--muted); font-size: 13px; padding-top: 16px; padding-bottom
     hideTip();
     renderRanges();
     renderSentence();
+    renderSummary();
     main.textContent = "";
     // on a range change the old picture stays, dimmed, until the new one is here
     var loading = !!data && data.range !== range && failure == null;
